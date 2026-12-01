@@ -6,6 +6,7 @@ import {
   deleteJob,
   createChildJob,
   childrenOf,
+  getJob,
   type Job,
 } from "./store.ts";
 import { runPipeline, runPhotoPipeline, runDictationPipeline } from "./pipeline.ts";
@@ -18,6 +19,7 @@ import {
 } from "./uploads.ts";
 import { getConfig } from "../config.ts";
 import type { PhotoReading } from "../extract/photo.ts";
+import { lohntNeuerAnlauf } from "../llm/gemini.ts";
 
 /**
  * In-Process-Worker mit Nebenlaeufigkeit 1.
@@ -30,6 +32,49 @@ let running = false;
 let timer: NodeJS.Timeout | undefined;
 
 const POLL_INTERVAL_MS = 2000;
+
+/**
+ * Ist Gemini ueberlastet, versucht der Worker es spaeter selbst noch einmal -
+ * niemand soll dafuer am Handy auf "Erneut versuchen" tippen muessen. Danach
+ * bleibt der Job fehlgeschlagen stehen.
+ */
+export const AUTO_RETRY_MINUTES = [5, 20];
+const autoVersuche = new Map<string, number>();
+
+/** Plant den naechsten automatischen Anlauf; liefert dessen Hinweis oder undefined. */
+export function planeNeuenAnlauf(
+  jobId: string,
+  err: unknown,
+  jetzt = new Date(),
+): { inMinuten: number; hinweis: string } | undefined {
+  if (!lohntNeuerAnlauf(err)) return undefined;
+  const bisher = autoVersuche.get(jobId) ?? 0;
+  const inMinuten = AUTO_RETRY_MINUTES[bisher];
+  if (inMinuten === undefined) return undefined;
+  autoVersuche.set(jobId, bisher + 1);
+  const um = new Date(jetzt.getTime() + inMinuten * 60_000).toLocaleTimeString("de-DE", {
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZone: "Europe/Berlin",
+  });
+  return { inMinuten, hinweis: `Neuer Versuch automatisch um ${um} Uhr` };
+}
+
+/** Nur fuer Tests. */
+export function resetAutoRetries(): void {
+  autoVersuche.clear();
+}
+
+function requeueLater(jobId: string, fehler: string, inMinuten: number): void {
+  const t = setTimeout(() => {
+    const job = getJob(jobId);
+    // Inzwischen von Hand neu gestartet, bearbeitet oder geloescht: nichts tun.
+    if (!job || job.status !== "failed" || job.error !== fehler) return;
+    updateJob(jobId, { status: "queued", step: "Wartet (automatischer neuer Versuch)" });
+    console.log(`[worker] ${jobId}: automatischer neuer Versuch.`);
+  }, inMinuten * 60_000);
+  t.unref?.();
+}
 
 /**
  * Teilt ein gelesenes Rezept dem richtigen Ausschnitt der Bilder zu.
@@ -159,6 +204,7 @@ async function processOne(): Promise<boolean> {
       return true;
     }
 
+    autoVersuche.delete(job.id);
     const { publish } = result;
     const teilfehler = Object.keys(publish.errors).length > 0;
 
@@ -202,13 +248,15 @@ async function processOne(): Promise<boolean> {
     if (!teilfehler) await cleanupAfterSuccess({ ...job, status: "done" });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    const neu = planeNeuenAnlauf(job.id, err);
     updateJob(job.id, {
       status: "failed",
-      step: "Fehlgeschlagen",
+      step: neu ? neu.hinweis : "Fehlgeschlagen",
       error: message,
       durationMs: Date.now() - startedAt,
     });
     console.error(`[worker] ${job.id} fehlgeschlagen: ${message}`);
+    if (neu) requeueLater(job.id, message, neu.inMinuten);
   }
   return true;
 }
