@@ -72,6 +72,9 @@ const RETRYABLE = [429, 500, 502, 503, 504];
  */
 const BACKOFF_SECONDS = [3, 8, 20, 40];
 
+/** So oft probiert der freie Key ein ueberlastetes Modell, bevor der bezahlte uebernimmt. */
+const UEBERLASTET_FREI_VERSUCHE = 2;
+
 function statusOf(err: unknown): number | undefined {
   if (err && typeof err === "object") {
     const e = err as Record<string, unknown>;
@@ -103,10 +106,14 @@ function explain(
             "oder du hinterlegst GEMINI_PAID_API_KEY aus einem Projekt mit Abrechnung.";
     case 503:
       return (
-        `Das Modell „${model}“ ist gerade überlastet. Das ist vorübergehend — ` +
-        `tippe in ein paar Minuten auf „Erneut versuchen“. Passiert es öfter, ` +
-        `trage in der .env ein stabiles Modell unter GEMINI_MODEL ein: die ` +
-        `„-latest“-Namen zeigen auf experimentelle Modelle mit engeren Limits.`
+        `Das Modell „${model}“ ist bei Google gerade überlastet` +
+        (art === "bezahlt" ? " – auch über den bezahlten Key" : "") +
+        `. Das ist vorübergehend; die App versucht es in ein paar Minuten ` +
+        `von selbst noch einmal, oder du tippst später auf „Erneut versuchen“.` +
+        (model.endsWith("-latest")
+          ? ` Passiert es öfter, trage in der .env unter GEMINI_MODEL ein festes ` +
+            `Modell ein: die „-latest“-Namen zeigen auf experimentelle Modelle.`
+          : "")
       );
     case 404:
       return (
@@ -207,7 +214,14 @@ export async function generateJson({
 
     modelle: for (const [modelIndex, model] of models.entries()) {
       const istHaupt = modelIndex === 0;
-      const attempts = istHaupt ? maxAttempts : 1;
+      // Mit bezahltem Key dahinter wartet der freie bei Ueberlastung nicht die
+      // volle Minute ab: Google bedient bezahlte Anfragen bevorzugt, ein 503
+      // ist dort deutlich seltener.
+      const attempts = !istHaupt
+        ? 1
+        : wechselMoeglich
+          ? Math.min(maxAttempts, UEBERLASTET_FREI_VERSUCHE)
+          : maxAttempts;
 
       for (let attempt = 1; attempt <= attempts; attempt++) {
         try {
@@ -227,7 +241,15 @@ export async function generateJson({
           // Bei einem Fehler, der sich nicht von allein loest (falscher Key, falsches
           // Modell), waere jede Wiederholung nur verlorene Zeit.
           if (status !== undefined && !RETRYABLE.includes(status)) break;
-          if (attempt === attempts) break;
+          if (attempt === attempts) {
+            // Ueberlastet statt Limit: der freie Key ruht nicht, er war ja
+            // nicht am Ende - nur dieser eine Auftrag geht ueber den bezahlten.
+            if (wechselMoeglich && istHaupt) {
+              wechseln = true;
+              break modelle;
+            }
+            break;
+          }
 
           const waitMs = (BACKOFF_SECONDS[attempt - 1] ?? 40) * 1000;
           console.warn(
@@ -244,14 +266,34 @@ export async function generateJson({
 
     if (!wechseln) break;
     console.warn(
-      "[gemini] kostenloses Kontingent erschöpft - weiter über den bezahlten Key " +
-        `(kostenloser ruht ${FREI_PAUSE_MS / 60000} Minuten).`,
+      statusOf(primaryError) === 429
+        ? "[gemini] kostenloses Kontingent erschöpft - weiter über den bezahlten Key " +
+            `(kostenloser ruht ${FREI_PAUSE_MS / 60000} Minuten).`
+        : "[gemini] Modell über den kostenlosen Key überlastet - dieser Auftrag " +
+            "läuft über den bezahlten.",
     );
   }
 
-  throw new Error(
+  const err = new Error(
     describeFailure(haupt, primaryError, cfg.geminiFallbackModel, fallbackError, letzteArt),
   );
+  if (istVoruebergehend(primaryError)) (err as GeminiFehler).voruebergehend = true;
+  throw err;
+}
+
+/** Ein Fehler, der sich in ein paar Minuten von selbst erledigt haben duerfte. */
+export interface GeminiFehler extends Error {
+  voruebergehend?: boolean;
+}
+
+function istVoruebergehend(err: unknown): boolean {
+  const status = statusOf(err);
+  return status !== undefined && status >= 500 && RETRYABLE.includes(status);
+}
+
+/** Fuer den Worker: lohnt ein automatischer neuer Anlauf spaeter? */
+export function lohntNeuerAnlauf(err: unknown): boolean {
+  return Boolean(err && typeof err === "object" && (err as GeminiFehler).voruebergehend);
 }
 
 /**

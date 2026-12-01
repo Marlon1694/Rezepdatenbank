@@ -361,6 +361,8 @@ function renderJobs(jobs) {
     else if (istFoto) meta.push("Foto");
     else if (job.kind === "diktat") meta.push("Diktat");
     if (job.status === "running" && job.step) meta.push(job.step);
+    // Ueberlastetes Gemini: der Worker versucht es von selbst noch einmal.
+    if (job.status === "failed" && job.step?.startsWith("Neuer Versuch")) meta.push(job.step);
     if (job.status === "done") {
       if (job.textSource) meta.push(job.textSource);
       if (job.durationMs) meta.push(`${(job.durationMs / 1000).toFixed(0)} s`);
@@ -505,6 +507,7 @@ async function openDetail(id) {
     <h2>${escapeHtml(job.recipe ? `${job.recipe.emoji} ${job.recipe.titel}` : job.title || "Ohne Titel")}</h2>
     ${herkunft}
     ${job.error ? `<p class="error">${escapeHtml(job.error)}</p>` : ""}
+    ${job.status === "failed" && job.step?.startsWith("Neuer Versuch") ? `<p class="muted">⏳ ${escapeHtml(job.step)}</p>` : ""}
     ${!job.recipe && !job.error ? `<p class="muted">${escapeHtml(job.step || "Läuft …")}</p>` : ""}
   `;
   box.appendChild(head);
