@@ -1173,9 +1173,14 @@ function buildLook() {
   return box;
 }
 
-/* Vorlieben: ändern, ergänzen, abschalten oder löschen. Jede Änderung wird
-   sofort gespeichert und gilt ab dem nächsten Rezept. */
-function buildPreferences(items) {
+/* Vorlieben: Was in der Liste steht, gilt. Antippen zum Ändern, × nimmt es
+   heraus. Jede Änderung wird sofort gespeichert und gilt ab dem nächsten Rezept. */
+function buildPreferences(gespeichert) {
+  const items = gespeichert.filter((i) => i.aktiv);
+  // Früher ließen sich Einträge abschalten. Die stehen jetzt bei den Vorschlägen.
+  const vorschlaege = [
+    ...new Set([...VORSCHLAEGE, ...gespeichert.filter((i) => !i.aktiv).map((i) => i.text)]),
+  ];
   const box = document.createElement("section");
   box.className = "card";
   box.innerHTML = `<h3>Meine Vorlieben</h3>
@@ -1210,16 +1215,7 @@ function buildPreferences(items) {
     liste.innerHTML = "";
     items.forEach((item, i) => {
       const row = document.createElement("div");
-      row.className = item.aktiv ? "pref" : "pref aus";
-      const an = document.createElement("input");
-      an.type = "checkbox";
-      an.checked = item.aktiv;
-      an.setAttribute("aria-label", `${item.text || "Neue Vorliebe"} anwenden`);
-      an.addEventListener("change", () => {
-        item.aktiv = an.checked;
-        row.classList.toggle("aus", !item.aktiv);
-        sichern();
-      });
+      row.className = "pref";
       const text = input(item.text, "Zum Beispiel wenig Zucker");
       text.maxLength = 200;
       text.setAttribute("aria-label", "Vorliebe");
@@ -1234,12 +1230,12 @@ function buildPreferences(items) {
         sichern();
       });
       weg.innerHTML = icon("x");
-      weg.setAttribute("aria-label", `${item.text || "Neue Vorliebe"} löschen`);
-      row.append(an, text, weg);
+      weg.setAttribute("aria-label", `${item.text || "Neue Vorliebe"} entfernen`);
+      row.append(text, weg);
       liste.appendChild(row);
     });
     chips.innerHTML = "";
-    for (const v of VORSCHLAEGE.filter((t) => !items.some((i) => i.text === t))) {
+    for (const v of vorschlaege.filter((t) => !items.some((i) => i.text === t))) {
       chips.appendChild(
         knopf(`+ ${v}`, "", () => {
           items.push({ text: v, aktiv: true });

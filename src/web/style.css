@@ -208,13 +208,12 @@ details.transcript pre {
 .thumb-del svg { width: 24px; height: 24px; padding: 5px; border-radius: 50%; background: var(--ink); color: var(--bg); stroke-width: 3; }
 
 /* ── Vorlieben ─────────────────────────────────────────────────────────────── */
-.pref { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
-.pref input[type=checkbox] { width: 24px; height: 24px; margin: 0 4px 0 0; accent-color: var(--accent); flex: none; }
-.pref input[type=text] { flex: 1; min-width: 0; }
-.pref.aus input[type=text] { opacity: .55; }
+.pref { display: flex; align-items: center; background: var(--field); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 8px; }
+.pref:focus-within { border-color: var(--accent); }
+.pref input[type=text] { flex: 1; min-width: 0; min-height: 50px; border: 0; background: none; }
 .pref .icon-btn svg { width: 18px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
-.chips button { min-height: 44px; border-radius: 22px; font-size: 14px; }
+.chips button { min-height: 44px; border-radius: 22px; font-size: 14px; background: none; border: 1px dashed var(--line); color: var(--muted); }
 
 /* ── Wochenplan, Einkauf, Was kochen? (nur über Direktlink) ────────────────── */
 .k-row { display: flex; gap: 10px; }
