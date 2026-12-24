@@ -12,6 +12,8 @@ import { publishRecipe, promptTargetContext, type PublishResult } from "../targe
 import { transcribe } from "../transcribe/index.ts";
 import { recipeSignals } from "../extract/vtt.ts";
 import { cleanUrl } from "../lib/url.ts";
+import { activePreferences, preferenceNotice } from "../preferences.ts";
+import { reviewHints } from "../review.ts";
 import { recipeShortcoming, type Recipe } from "../llm/recipeSchema.ts";
 
 export interface PipelineResult {
@@ -22,6 +24,8 @@ export interface PipelineResult {
   coverRef?: string;
   /** Siehe Job.aiNotice. */
   aiNotice?: string;
+  /** Siehe Job.review. */
+  review: string[];
   title?: string;
   platform: string;
   textSource: string;
@@ -70,6 +74,11 @@ function noticeFor(mode: RecipeMode, fehlt: string[]): string | undefined {
     "Die Vorlage war unvollständig. Die mit „(ergänzt)“ markierten Stellen stammen " +
     `von der KI, alles Übrige steht so im Original.${luecken}`
   );
+}
+
+/** Hinweis der Quelle plus das, was wegen der Vorlieben geaendert wurde. */
+function notice(basis: string | undefined, recipe: Recipe): string | undefined {
+  return [basis, preferenceNotice(recipe.angepasst)].filter(Boolean).join(" ") || undefined;
 }
 
 /**
@@ -130,6 +139,7 @@ export async function runPhotoPipeline(input: PhotoPipelineInput): Promise<Photo
     knownTags: ziele.knownTags,
     knownIngredients: ziele.knownIngredients,
     extraFields: ziele.extraFields,
+    vorlieben: activePreferences(),
   });
 
   // Im Erfindungsmodus ist das Rezept definitionsgemaess vollstaendig - die
@@ -144,7 +154,7 @@ export async function runPhotoPipeline(input: PhotoPipelineInput): Promise<Photo
 
   const label =
     input.paths.length > 1 ? `Eigenes Foto (${input.paths.length} Bilder)` : "Eigenes Foto";
-  const hinweis = noticeFor(mode, reading.fehlt);
+  const hinweis = notice(noticeFor(mode, reading.fehlt), recipe);
 
   onProgress(input.dryRun ? "Vorschau wird gebaut" : "Wird gespeichert");
   const publish = await publishRecipe({
@@ -170,6 +180,7 @@ export async function runPhotoPipeline(input: PhotoPipelineInput): Promise<Photo
     publish,
     coverRef: coverPath ? basename(coverPath) : undefined,
     aiNotice: hinweis,
+    review: reviewHints(recipe, { mode, abschrift: reading.abschrift }),
     title: reading.titel ?? recipe.titel,
     platform: "Foto",
     textSource: `Foto (${reading.art})`,
@@ -231,6 +242,7 @@ export async function runDictationPipeline(input: DictationInput): Promise<Pipel
     knownTags: ziele.knownTags,
     knownIngredients: ziele.knownIngredients,
     extraFields: ziele.extraFields,
+    vorlieben: activePreferences(),
   });
 
   // Auch ein frei entwickeltes Rezept muss kochbar sein - ein einziger Schritt
@@ -243,6 +255,8 @@ export async function runDictationPipeline(input: DictationInput): Promise<Pipel
     );
   }
 
+  const hinweis = notice(dictationNotice(text), recipe);
+
   onProgress("Wird gespeichert");
   const publish = await publishRecipe({
     recipe,
@@ -251,7 +265,7 @@ export async function runDictationPipeline(input: DictationInput): Promise<Pipel
     sourceIcon: "🎙️",
     existingPageId: input.existingPageId,
     existingMealieSlug: input.existingMealieSlug,
-    aiNotice: dictationNotice(text),
+    aiNotice: hinweis,
     transcript: text,
     transcriptSource: "Diktat",
   });
@@ -259,7 +273,8 @@ export async function runDictationPipeline(input: DictationInput): Promise<Pipel
   return {
     recipe,
     publish,
-    aiNotice: dictationNotice(text),
+    aiNotice: hinweis,
+    review: reviewHints(recipe, { mode: "diktat" }),
     title: recipe.titel,
     platform: "Diktat",
     textSource: "Diktat",
@@ -305,6 +320,7 @@ export async function runPipeline(
     knownTags: ziele.knownTags,
     knownIngredients: ziele.knownIngredients,
     extraFields: ziele.extraFields,
+    vorlieben: activePreferences(),
   });
 
   // Lieber nichts schreiben als eine Karte, die nach Rezept aussieht und keines ist.
@@ -322,6 +338,8 @@ export async function runPipeline(
     recipe.zeit_minuten = extracted.hintMinutes;
   }
 
+  const hinweis = notice(undefined, recipe);
+
   onProgress(dryRun ? "Vorschau wird gebaut" : "Wird gespeichert");
   const publish = await publishRecipe({
     recipe,
@@ -330,6 +348,7 @@ export async function runPipeline(
     sourceTitle: extracted.title,
     transcript: extracted.text,
     transcriptSource: extracted.source,
+    aiNotice: hinweis,
     existingMealieSlug: opts.existingMealieSlug,
     dryRun,
   });
@@ -338,6 +357,8 @@ export async function runPipeline(
     recipe,
     publish,
     coverRef: extracted.thumbnailUrl,
+    aiNotice: hinweis,
+    review: reviewHints(recipe),
     title: extracted.title,
     platform,
     textSource: extracted.source,

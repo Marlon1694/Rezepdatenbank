@@ -101,6 +101,20 @@ export function cleanUrl(raw: string): string {
   return url.toString();
 }
 
+/** Alle Links aus einem Text - einer pro Zeile, mit Text dazwischen, egal wie. */
+export function extractUrls(text: string): string[] {
+  const roh = text.match(/https?:\/\/[^\s<>"„“”]+/gi) ?? [];
+  return [
+    ...new Set(
+      roh
+        // Satzzeichen am Ende gehoeren zum Text, nicht zum Link.
+        .map((u) => u.replace(/[),.;:!?'’]+$/, ""))
+        .filter(isValidUrl)
+        .map(cleanUrl),
+    ),
+  ];
+}
+
 export function isValidUrl(value: unknown): value is string {
   if (typeof value !== "string" || !value.trim()) return false;
   try {

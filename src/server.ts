@@ -54,9 +54,21 @@ import { RecipeSchema } from "./llm/recipeSchema.ts";
 import * as ytdlp from "./extract/ytdlp.ts";
 import { detectPlatform } from "./extract/index.ts";
 import { coverImageBlocker } from "./llm/image.ts";
-import { cleanUrl, isValidUrl } from "./lib/url.ts";
+import { cleanUrl, extractUrls, isValidUrl } from "./lib/url.ts";
+import { isPdfName, looksLikePdf, pdfSupported } from "./extract/pdf.ts";
+import { discardNew, replaceExisting } from "./jobs/duplicate.ts";
+import { uploadImage } from "./mealie/recipes.ts";
+import {
+  loadPreferences,
+  savePreferences,
+  PreferencesSchema,
+  MAX_PREFERENCES,
+} from "./preferences.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+/** So viele Links nimmt die App auf einmal an - sie laufen ohnehin nacheinander. */
+const MAX_LINKS = 50;
 
 /** Fehler mit eigenem HTTP-Status, damit die Upload-Schleife sauber aussteigt. */
 class HttpError extends Error {
@@ -149,6 +161,7 @@ export async function buildApp() {
     fotos: Boolean(cfg.geminiApiKey),
     maxPhotos: cfg.maxPhotosPerJob,
     maxPhotoBytes: cfg.maxPhotoBytes,
+    pdf: await pdfSupported(),
     // Damit sichtbar ist, ob sich auf der Platte etwas ansammelt.
     uploads: await uploadsSize(),
     photoRetentionDays: cfg.photoRetentionDays,
@@ -299,8 +312,35 @@ export async function buildApp() {
   });
 
   app.post("/api/jobs", async (request, reply) => {
-    const body = request.body as { url?: unknown } | undefined;
+    const body = request.body as { url?: unknown; urls?: unknown } | undefined;
     const raw = body?.url;
+
+    // Mehrere Links auf einmal: als Liste, oder als Text, in dem sie stehen
+    // (auch einer, dem eine App beim Teilen noch einen Satz voranstellt).
+    const text = Array.isArray(body?.urls)
+      ? body.urls.filter((u) => typeof u === "string").join("\n")
+      : typeof raw === "string" && /\s/.test(raw.trim())
+        ? raw
+        : undefined;
+    if (text !== undefined) {
+      const urls = extractUrls(text);
+      if (!urls.length) return reply.code(400).send({ error: "Darin steht kein Link." });
+      if (urls.length > MAX_LINKS) {
+        return reply
+          .code(413)
+          .send({ error: `Das sind ${urls.length} Links, möglich sind ${MAX_LINKS} auf einmal.` });
+      }
+      const jobs = urls.map(createJob);
+      nudgeWorker();
+      return reply.code(202).send({
+        id: jobs[0]!.id,
+        ids: jobs.map((j) => j.id),
+        status: "queued",
+        count: jobs.length,
+        platform: detectPlatform(urls[0]!),
+        message: `${jobs.length} Link(s) eingereiht.`,
+      });
+    }
 
     if (!isValidUrl(raw)) {
       return reply.code(400).send({ error: "Bitte eine gültige http(s)-URL schicken." });
@@ -408,7 +448,8 @@ export async function buildApp() {
     const namen: string[] = [];
 
     try {
-      for await (const part of request.parts()) {
+      const grenze = Math.max(cfg.maxPhotoBytes, cfg.maxPdfBytes);
+      for await (const part of request.parts({ limits: { fileSize: grenze } })) {
         if (part.type !== "file") continue;
         if (namen.length >= cfg.maxPhotosPerJob) {
           throw new HttpError(
@@ -422,20 +463,33 @@ export async function buildApp() {
         // mit FST_REQ_FILE_TOO_LARGE ab - wir bekommen also gar keinen Puffer
         // zu sehen, nicht etwa einen halben. Die Meldung uebersetzen wir, denn
         // "request file too large" sagt nicht, wo die Grenze liegt.
-        let data: Buffer;
+        const istPdf = isPdfName(part.filename ?? "");
+        const erlaubt = istPdf ? cfg.maxPdfBytes : cfg.maxPhotoBytes;
+        let data: Buffer | undefined;
         try {
           data = await part.toBuffer();
         } catch (err) {
-          if ((err as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE") {
-            throw new HttpError(
-              413,
-              `„${part.filename}“ überschreitet die Grenze von ` +
-                `${Math.round(cfg.maxPhotoBytes / 1024 / 1024)} MB. ` +
-                `Die Web-App verkleinert Fotos eigentlich vor dem Hochladen — ` +
-                `kam das Bild über einen Kurzbefehl, verkleinere es dort.`,
-            );
+          if ((err as { code?: string }).code !== "FST_REQ_FILE_TOO_LARGE") throw err;
+        }
+        if (!data || data.length > erlaubt) {
+          throw new HttpError(
+            413,
+            `„${part.filename}“ überschreitet die Grenze von ` +
+              `${Math.round(erlaubt / 1024 / 1024)} MB.` +
+              (istPdf
+                ? ""
+                : ` Die Web-App verkleinert Fotos eigentlich vor dem Hochladen — ` +
+                  `kam das Bild über einen Kurzbefehl, verkleinere es dort.`),
+          );
+        }
+
+        if (istPdf) {
+          if (!(await pdfSupported())) {
+            throw new HttpError(503, "PDFs kann dieser Server noch nicht lesen (poppler-utils fehlt).");
           }
-          throw err;
+          if (!looksLikePdf(data)) throw new HttpError(400, `„${part.filename}“ ist keine PDF-Datei.`);
+          namen.push(await savePhoto(job.id, namen.length + 1, ".pdf", data));
+          continue;
         }
 
         const check = checkPhoto(part.filename ?? "foto.jpg", data.length);
@@ -606,6 +660,77 @@ export async function buildApp() {
     } catch (err) {
       return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
     }
+  });
+
+  /** "Passt so": die Hinweise zum Pruefen ausblenden. */
+  app.post("/api/jobs/:id/checked", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    if (!getJob(id)) return reply.code(404).send({ error: "Job nicht gefunden." });
+    updateJob(id, { review: [] });
+    return { ok: true };
+  });
+
+  /** Entscheidung zu einem aehnlichen Rezept, das schon in Mealie steht. */
+  app.post("/api/jobs/:id/duplicate", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const job = getJob(id);
+    if (!job) return reply.code(404).send({ error: "Job nicht gefunden." });
+    if (!job.duplicate) return reply.code(409).send({ error: "Hier ist nichts mehr zu entscheiden." });
+    const aktion = (request.body as { aktion?: unknown } | undefined)?.aktion;
+    try {
+      if (aktion === "behalten") updateJob(id, { duplicate: null });
+      else if (aktion === "ersetzen") await replaceExisting(job);
+      else if (aktion === "verwerfen") {
+        await discardNew(job);
+        if (job.kind === "foto" && !job.parentId) await removePhotos(id).catch(() => {});
+        deleteJob(id);
+      } else return reply.code(400).send({ error: "Behalten, ersetzen oder verwerfen?" });
+      return { ok: true };
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  /** Eigenes Foto des gekochten Gerichts als Titelbild in Mealie. */
+  app.post("/api/jobs/:id/cover", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const job = getJob(id);
+    if (!job) return reply.code(404).send({ error: "Job nicht gefunden." });
+    if (!job.mealieSlug) {
+      return reply.code(409).send({ error: "Dieses Rezept steht noch nicht in Mealie." });
+    }
+    if (!request.isMultipart()) {
+      return reply.code(400).send({ error: "Das Foto muss als multipart/form-data kommen." });
+    }
+    const part = await request.file();
+    if (!part) return reply.code(400).send({ error: "Es war kein Foto dabei." });
+    let data: Buffer;
+    try {
+      data = await part.toBuffer();
+    } catch {
+      return reply.code(413).send({ error: "Das Foto ist zu groß." });
+    }
+    const check = checkPhoto(part.filename, data.length);
+    if (!check.ok) return reply.code(400).send({ error: check.error });
+    try {
+      await uploadImage(job.mealieSlug, { data, mimeType: mimeForFile(part.filename)! });
+      return { ok: true };
+    } catch (err) {
+      return reply.code(502).send({ error: err instanceof Error ? err.message : String(err) });
+    }
+  });
+
+  /** Feste Vorlieben - gelten ab dem naechsten neu erfassten Rezept. */
+  app.get("/api/preferences", async () => ({ items: loadPreferences() }));
+  app.put("/api/preferences", async (request, reply) => {
+    const parsed = PreferencesSchema.safeParse((request.body as { items?: unknown } | undefined)?.items);
+    if (!parsed.success) {
+      return reply.code(400).send({
+        error: `Bitte je Vorliebe 2 bis 200 Zeichen, höchstens ${MAX_PREFERENCES} Stück.`,
+      });
+    }
+    savePreferences(parsed.data);
+    return { items: parsed.data };
   });
 
   app.put("/api/jobs/:id/recipe", async (request, reply) => {

@@ -1,4 +1,6 @@
-/* Küche: Wochenplan, Einkauf, Was kochen? — alles über Mealie.
+/* Küche: Wochenplan, Einkauf, Was kochen? — alles über Mealie. In der Oberfläche
+   nicht mehr zu sehen, aber über einen Direktlink erreichbar: Die Sonntags-
+   Erinnerung aus Home Assistant öffnet …/#einkauf.
    Nutzt aus app.js: $, api, escapeHtml, closeDetail. */
 
 /* ── Hilfen ───────────────────────────────────────────────────────────────── */
@@ -431,19 +433,9 @@ function openKochen() {
 
 const VIEWS = { wochenplan: openWochenplan, einkauf: openEinkauf, kochen: openKochen };
 
-for (const b of document.querySelectorAll("#kitchenCard [data-view]")) {
-  b.addEventListener("click", () => {
-    // Im Adressfeld festhalten - so lässt sich jede Ansicht direkt verlinken,
-    // etwa aus der Sonntags-Nachricht von Home Assistant.
-    history.replaceState(null, "", `#${b.dataset.view}`);
-    VIEWS[b.dataset.view]();
-  });
-}
-
 let kitchenGestartet = false;
 function kitchenInit(health) {
   const an = (health.targets || []).includes("mealie");
-  $("kitchenCard").hidden = !an;
   if (!an || kitchenGestartet) return;
   kitchenGestartet = true;
   // Mit #einkauf, #wochenplan oder #kochen in der Adresse direkt dorthin.

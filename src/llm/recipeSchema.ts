@@ -90,6 +90,8 @@ export const RecipeSchema = z.object({
    * `zutaten`: dort stehen die Mengen, hier nur die Namen.
    */
   zutaten_namen: z.array(z.string().min(1)).default([]),
+  /** Was wegen deiner festen Vorlieben vom Original abweicht (siehe preferences.ts). */
+  angepasst: z.array(z.string()).nullish(),
 });
 
 export type Recipe = z.infer<typeof RecipeSchema>;
@@ -214,6 +216,13 @@ export const GEMINI_RESPONSE_SCHEMA = {
         "Die kennzeichnenden Zutaten als blosse Namen, ohne Mengen und ohne " +
         "Zubereitungshinweise, im Singular. Grundausstattung wie Salz, Pfeffer, " +
         "Wasser oder Oel weglassen. Hoechstens 12.",
+    },
+    angepasst: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        "Nur wenn es den Abschnitt 'Meine Vorlieben' gibt: je Änderung am Original ein " +
+        "kurzer Eintrag, z.B. 'von 2 auf 4 Personen umgerechnet'. Sonst weglassen.",
     },
   },
   required: ["emoji", "titel", "tags", "zeit_text", "zutaten", "schritte"],

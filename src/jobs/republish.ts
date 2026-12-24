@@ -89,6 +89,8 @@ export async function republish(
       : {}),
     ...(publish.mealie ? { mealieSlug: publish.mealie.slug, mealieUrl: publish.mealie.url } : {}),
     targetErrors: errors,
+    // Gespeichert heisst: angesehen und fuer gut befunden.
+    ...(only ? {} : { review: [] }),
   });
 
   return publish;

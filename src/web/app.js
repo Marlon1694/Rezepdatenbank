@@ -1,8 +1,9 @@
-/* Rezepte → Notion — Web-App. Bewusst ohne Framework und ohne Build-Schritt:
+/* Rezepte erfassen — Web-App. Bewusst ohne Framework und ohne Build-Schritt:
    so bleibt das Deployment ein einziges "docker compose up". */
 
 const TOKEN_KEY = "rezepte.token";
 const $ = (id) => document.getElementById(id);
+const icon = (name) => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
 let token = "";
 let pollTimer = null;
@@ -16,6 +17,29 @@ try {
 
 /* ── API ──────────────────────────────────────────────────────────────────── */
 
+/* Safari nennt jeden Verbindungsabbruch "Load failed". Das hilft niemandem. */
+async function send(path, options) {
+  try {
+    return await fetch(path, options);
+  } catch {
+    throw new Error(
+      "Keine Verbindung zum Server. Bist du im WLAN oder über WireGuard verbunden? Dann bitte noch einmal versuchen.",
+    );
+  }
+}
+
+/* Dateien hochladen: ohne Content-Type, den setzt der Browser samt Trenner. */
+async function upload(path, form) {
+  const res = await send(path, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
 async function api(path, options = {}) {
   // Content-Type nur setzen, wenn auch wirklich ein Body mitgeht. Fastify weist
   // einen leeren Body mit "application/json" sonst mit HTTP 400 ab - was die
@@ -23,7 +47,7 @@ async function api(path, options = {}) {
   const headers = { Authorization: `Bearer ${token}`, ...(options.headers || {}) };
   if (options.body !== undefined) headers["Content-Type"] = "application/json";
 
-  const res = await fetch(path, { ...options, headers });
+  const res = await send(path, { ...options, headers });
 
   if (res.status === 401) {
     showSetup("Token wurde nicht akzeptiert.");
@@ -40,10 +64,7 @@ async function api(path, options = {}) {
 
 function showSetup(message) {
   $("setup").hidden = false;
-  $("submit").hidden = true;
-  $("photoCard").hidden = true;
-  $("kitchenCard").hidden = true;
-  $("diktatCard").hidden = true;
+  $("capture").hidden = true;
   $("listSection").hidden = true;
   const err = $("setupError");
   err.hidden = !message;
@@ -53,27 +74,38 @@ function showSetup(message) {
 
 function showApp() {
   $("setup").hidden = true;
-  $("submit").hidden = false;
+  $("capture").hidden = false;
   $("listSection").hidden = false;
   refresh();
   checkPhotoSupport();
 }
 
-/* Fotos brauchen Gemini. Fehlt der Key, bleibt die Karte weg - besser als ein
-   Fehler, der erst nach dem Hochladen kommt. */
+/* Fotos und Diktate brauchen Gemini. Fehlt der Key, bleiben die Bereiche weg -
+   besser als ein Fehler, der erst nach dem Hochladen kommt. */
 async function checkPhotoSupport() {
   try {
     const res = await fetch("/api/health");
     const health = await res.json();
-    $("photoCard").hidden = !health.fotos;
+    $("tab-foto").hidden = !health.fotos;
+    $("tab-diktat").hidden = !health.fotos;
+    $("modes").hidden = !health.fotos;
+    $("pdfBtn").hidden = !health.pdf;
     if (health.maxPhotos) maxPhotos = health.maxPhotos;
-    // Wochenplan, Einkauf und "Was kochen?" laufen über Mealie.
+    // Die Küchen-Ansichten öffnen sich nur über einen Direktlink (#einkauf).
     if (typeof kitchenInit === "function") kitchenInit(health);
-    // Diktate brauchen Gemini - wie die Fotos.
-    $("diktatCard").hidden = !health.fotos;
   } catch {
-    $("photoCard").hidden = true;
+    $("modes").hidden = true;
   }
+}
+
+for (const tab of document.querySelectorAll("#modes [data-mode]")) {
+  tab.addEventListener("click", () => {
+    for (const t of document.querySelectorAll("#modes [data-mode]")) {
+      const an = t === tab;
+      t.setAttribute("aria-selected", String(an));
+      $(`mode-${t.dataset.mode}`).hidden = !an;
+    }
+  });
 }
 
 $("saveToken").addEventListener("click", async () => {
@@ -93,19 +125,32 @@ $("tokenInput").addEventListener("keydown", (e) => {
   if (e.key === "Enter") $("saveToken").click();
 });
 
-$("settingsBtn").addEventListener("click", () => {
-  $("tokenInput").value = token;
-  showSetup("");
-});
+$("settingsBtn").addEventListener("click", () => openSettings());
 
 /* ── Einreichen ───────────────────────────────────────────────────────────── */
 
+/* Dieselbe Regel wie auf dem Server: jeder http(s)-Link im Text zählt. */
+const linksIn = (text) => [...new Set(text.match(/https?:\/\/[^\s<>"„“”]+/gi) || [])];
+
+/* Das Feld wächst mit, und der Knopf sagt, wie viele Links erkannt wurden. */
+function linkFieldChanged() {
+  const f = $("urlInput");
+  f.style.height = "";
+  if (f.value) f.style.height = `${Math.min(f.scrollHeight, 190)}px`;
+  const n = linksIn(f.value).length;
+  $("submitBtn").textContent = n > 1 ? `${n} Rezepte erstellen` : "Rezept erstellen";
+}
+$("urlInput").addEventListener("input", linkFieldChanged);
+
 async function submitUrl(auto = false) {
   const input = $("urlInput");
-  const url = input.value.trim();
+  const text = input.value.trim();
   const msg = $("submitMsg");
 
-  if (!url) return;
+  if (!text) {
+    input.focus();
+    return;
+  }
 
   $("submitBtn").disabled = true;
   msg.hidden = false;
@@ -113,16 +158,19 @@ async function submitUrl(auto = false) {
   msg.textContent = "Wird eingereiht …";
 
   try {
-    const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({ url }) });
+    const job = await api("/api/jobs", { method: "POST", body: JSON.stringify({ url: text }) });
     input.value = "";
+    linkFieldChanged();
     msg.className = "msg ok";
     msg.textContent = auto
-      ? `✓ ${job.platform}-Link eingereiht. Du kannst zurück zur App wechseln.`
-      : `Eingereiht (${job.platform}). Der Verlauf aktualisiert sich von selbst.`;
+      ? "Eingereiht. Du kannst zurück zur App wechseln."
+      : job.count > 1
+        ? `${job.count} Links eingereiht. Sie werden nacheinander verarbeitet.`
+        : "Eingereiht. Das Rezept erscheint gleich unten.";
     // Aus dem Teilen-Menü heraus ist der Bildschirm oft nur kurz zu sehen -
     // die Bestätigung muss auf einen Blick erkennbar sein.
     if (auto) {
-      msg.style.fontSize = "17px";
+      msg.style.fontSize = "18px";
       msg.style.fontWeight = "700";
       msg.scrollIntoView({ block: "center" });
     }
@@ -137,13 +185,21 @@ async function submitUrl(auto = false) {
 
 $("submitBtn").addEventListener("click", () => submitUrl());
 $("urlInput").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") submitUrl();
+  if (e.key === "Enter" && !e.shiftKey) {
+    e.preventDefault();
+    submitUrl();
+  }
 });
 
 $("pasteBtn").addEventListener("click", async () => {
   try {
     const text = await navigator.clipboard.readText();
-    if (text) $("urlInput").value = text.trim();
+    if (text) {
+      // Steht schon ein Link da, kommt der nächste dazu.
+      const bisher = $("urlInput").value.trim();
+      $("urlInput").value = bisher ? `${bisher}\n${text.trim()}` : text.trim();
+      linkFieldChanged();
+    }
   } catch {
     $("urlInput").focus();
   }
@@ -157,7 +213,7 @@ $("pasteBtn").addEventListener("click", async () => {
 const MAX_EDGE = 1800;
 const JPEG_QUALITY = 0.85;
 
-let photos = [];      // { blob, url, name }
+let photos = [];      // { blob, url, name, pdf }
 let maxPhotos = 6;
 
 /* Verkleinert ein Bild im Browser. Schlägt das fehl - etwa weil iOS ein HEIC
@@ -192,20 +248,19 @@ function renderThumbs() {
   const box = $("thumbs");
   box.innerHTML = "";
   box.hidden = photos.length === 0;
-  $("photoSubmit").hidden = photos.length === 0;
-  // Bewusst ohne Zahlwort fürs Ergebnis: Aus acht Bildern können acht Rezepte
-  // werden, aus zweien auch nur eines. Was es wird, weiß erst die Leseschicht.
-  $("photoSubmit").textContent =
-    photos.length > 1 ? `${photos.length} Fotos auswerten` : "Foto auswerten";
-
+  $("photoSubmit").disabled = photos.length === 0;
   photos.forEach((foto, i) => {
     const el = document.createElement("div");
-    el.className = "thumb";
+    el.className = foto.pdf ? "thumb pdf" : "thumb";
 
-    const img = document.createElement("img");
-    img.src = foto.url;
-    img.alt = `Foto ${i + 1}`;
-    el.appendChild(img);
+    if (foto.pdf) {
+      el.innerHTML = `${icon("pdf")}<span>${escapeHtml(foto.name)}</span>`;
+    } else {
+      const img = document.createElement("img");
+      img.src = foto.url;
+      img.alt = `Foto ${i + 1}`;
+      el.appendChild(img);
+    }
 
     // Bei mehrseitigen Rezepten zählt die Reihenfolge - also sichtbar machen.
     const nr = document.createElement("span");
@@ -217,8 +272,8 @@ function renderThumbs() {
     del.className = "thumb-del";
     del.type = "button";
     del.title = "Entfernen";
-    del.setAttribute("aria-label", `Foto ${i + 1} entfernen`);
-    del.textContent = "✕";
+    del.setAttribute("aria-label", `${foto.pdf ? "PDF" : "Foto"} ${i + 1} entfernen`);
+    del.innerHTML = icon("x");
     del.addEventListener("click", () => {
       URL.revokeObjectURL(foto.url);
       photos.splice(i, 1);
@@ -239,22 +294,23 @@ async function addFiles(fileList) {
   if (platz <= 0) {
     msg.hidden = false;
     msg.className = "msg err";
-    msg.textContent = `Mehr als ${maxPhotos} Fotos nimmt der Server nicht an.`;
+    msg.textContent = `Mehr als ${maxPhotos} Dateien auf einmal gehen nicht.`;
     return;
   }
 
   msg.hidden = false;
   msg.className = "msg";
-  msg.textContent = "Bilder werden vorbereitet …";
+  msg.textContent = "Wird vorbereitet …";
 
   for (const file of dateien.slice(0, platz)) {
-    const blob = await shrink(file);
-    photos.push({ blob, url: URL.createObjectURL(blob), name: file.name || "foto.jpg" });
+    const pdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
+    const blob = pdf ? file : await shrink(file);
+    photos.push({ blob, pdf, url: URL.createObjectURL(blob), name: file.name || "foto.jpg" });
   }
 
   if (dateien.length > platz) {
     msg.className = "msg err";
-    msg.textContent = `Nur die ersten ${platz} Bilder übernommen (Grenze: ${maxPhotos}).`;
+    msg.textContent = `Nur die ersten ${platz} übernommen (Grenze: ${maxPhotos}).`;
   } else {
     msg.hidden = true;
   }
@@ -263,8 +319,9 @@ async function addFiles(fileList) {
 
 $("cameraBtn").addEventListener("click", () => $("cameraInput").click());
 $("pickBtn").addEventListener("click", () => $("pickInput").click());
+$("pdfBtn").addEventListener("click", () => $("pdfInput").click());
 
-for (const id of ["cameraInput", "pickInput"]) {
+for (const id of ["cameraInput", "pickInput", "pdfInput"]) {
   $(id).addEventListener("change", async (e) => {
     await addFiles(e.target.files);
     // Zurücksetzen, sonst löst dasselbe Bild beim zweiten Mal kein Ereignis aus.
@@ -280,44 +337,41 @@ $("photoSubmit").addEventListener("click", async () => {
   btn.disabled = true;
   msg.hidden = false;
   msg.className = "msg";
-  msg.textContent = "Fotos werden hochgeladen …";
+  msg.textContent = "Wird hochgeladen …";
 
   const form = new FormData();
   photos.forEach((foto, i) => {
     // Der Server vergibt den Dateinamen selbst und nutzt nur die Endung - der
     // Name hier dient bloß dazu, dass eine mitkommt.
-    const endung = /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(foto.name) ? "" : ".jpg";
+    const endung = foto.pdf
+      ? /\.pdf$/i.test(foto.name) ? "" : ".pdf"
+      : /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(foto.name) ? "" : ".jpg";
     form.append("foto", foto.blob, `${i + 1}-${foto.name}${endung}`);
   });
 
   try {
-    const res = await fetch("/api/jobs/foto", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
-      body: form,
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    await upload("/api/jobs/foto", form);
 
     photos.forEach((f) => URL.revokeObjectURL(f.url));
     photos = [];
     renderThumbs();
     msg.className = "msg ok";
-    msg.textContent = `${data.photos} Foto(s) eingereiht. Das Lesen dauert einen Moment.`;
+    msg.textContent = "Eingereiht. Das Lesen dauert einen Moment.";
     refresh();
   } catch (err) {
     msg.className = "msg err";
     msg.textContent = err.message;
   } finally {
-    btn.disabled = false;
+    btn.disabled = photos.length === 0;
   }
 });
 
-$("refreshBtn").addEventListener("click", refresh);
-
 /* ── Verlauf ──────────────────────────────────────────────────────────────── */
 
-const STATUS_LABEL = { queued: "Wartet", running: "Läuft", done: "Fertig", failed: "Fehler" };
+const KIND_ICON = { link: "link", diktat: "mic", foto: "cam" };
+
+/* Wie viele Einträge die Liste zeigt. "Ältere anzeigen" holt mehr. */
+let listLimit = 20;
 const ZIEL = { notion: "Notion", mealie: "Mealie" };
 
 function relativeTime(iso) {
@@ -336,6 +390,29 @@ function escapeHtml(value) {
   );
 }
 
+const istStapel = (job) => job.textSource === "Stapel";
+
+function quelle(job) {
+  if (job.parentId) return "Foto, aus einem Stapel";
+  if (job.kind === "foto") return "Foto";
+  if (job.kind === "diktat") return "Diktat";
+  if (job.platform) return job.platform;
+  try { return new URL(job.url).hostname.replace(/^www\./, ""); } catch { return "Link"; }
+}
+
+/* Das eine, was zu diesem Eintrag zu tun ist - das Wichtigste zuerst. */
+function jobNote(job) {
+  if (job.status === "failed") {
+    return job.step?.startsWith("Neuer Versuch") ? job.step : job.error || "Hat nicht geklappt";
+  }
+  if (job.status !== "done") return "";
+  const fehlt = Object.keys(job.targetErrors || {}).map((z) => ZIEL[z] || z);
+  if (fehlt.length) return `Fehlt in ${fehlt.join(" und ")}`;
+  if (job.duplicate) return `Hast du schon? ${job.duplicate.name}`;
+  if (job.review?.length) return `Bitte prüfen: ${job.review[0]}${job.review.length > 1 ? " …" : ""}`;
+  return "";
+}
+
 function renderJobs(jobs) {
   const box = $("jobs");
   $("empty").hidden = jobs.length > 0;
@@ -343,43 +420,54 @@ function renderJobs(jobs) {
 
   for (const job of jobs) {
     const el = document.createElement("div");
-    el.className = "job";
     el.tabIndex = 0;
+    el.setAttribute("role", "button");
 
-    const istFoto = job.kind === "foto";
-    // Ein Stapel ist der Sammeleintrag, aus dem die einzelnen Rezepte
-    // entstanden sind - er hat selbst kein Rezept.
-    const istStapel = job.textSource === "Stapel";
+    const laeuft = job.status === "queued" || job.status === "running";
     const title =
       job.recipeTitle ||
       job.title ||
-      (istFoto ? `📷 ${job.photos.length} Foto(s)` : job.kind === "diktat" ? "🎙️ Diktat" : job.url);
-    const meta = [];
-    if (istStapel) meta.push("📚 Stapel");
-    else if (job.parentId) meta.push("aus Stapel");
-    else if (job.platform) meta.push(job.platform);
-    else if (istFoto) meta.push("Foto");
-    else if (job.kind === "diktat") meta.push("Diktat");
-    if (job.status === "running" && job.step) meta.push(job.step);
-    // Ueberlastetes Gemini: der Worker versucht es von selbst noch einmal.
-    if (job.status === "failed" && job.step?.startsWith("Neuer Versuch")) meta.push(job.step);
-    if (job.status === "done") {
-      if (job.textSource) meta.push(job.textSource);
-      if (job.durationMs) meta.push(`${(job.durationMs / 1000).toFixed(0)} s`);
-      if (job.notionUpdated) meta.push("aktualisiert");
-      const fehlt = Object.keys(job.targetErrors || {}).map((z) => ZIEL[z] || z);
-      if (fehlt.length) meta.push(`⚠️ fehlt in ${fehlt.join(", ")}`);
-    }
-    meta.push(relativeTime(job.createdAt));
-
+      (laeuft
+        ? "Neues Rezept"
+        : job.kind === "foto"
+          ? `${job.photos.length} ${job.photos.length === 1 ? "Datei" : "Dateien"}`
+          : job.kind === "diktat"
+            ? "Diktat"
+            : `Link von ${quelle(job)}`);
+    const note = jobNote(job);
+    el.className = note ? "job attention" : "job";
     el.innerHTML = `
-      <div class="job-top">
-        <span class="job-title">${escapeHtml(title)}</span>
-        <span class="badge ${job.status}">${STATUS_LABEL[job.status] || job.status}</span>
+      <span class="tile">${icon(KIND_ICON[job.kind] || "link")}</span>
+      <div class="job-main">
+        <div class="job-title">${escapeHtml(title)}</div>
+        ${note ? `<div class="job-note">${escapeHtml(note)}</div>` : ""}
+        <div class="job-meta">${escapeHtml(
+          laeuft
+            ? `${quelle(job)} · ${job.step || "Wartet"}`
+            : [quelle(job), relativeTime(job.createdAt)].join(" · "),
+        )}</div>
+        ${job.status === "running" ? `<div class="bar"></div>` : ""}
       </div>
-      <div class="job-meta">${escapeHtml(meta.join(" · "))}</div>
-      ${job.error ? `<div class="job-err">${escapeHtml(job.error)}</div>` : ""}
+      ${job.status === "failed" || laeuft ? "" : icon("go")}
     `;
+
+    if (job.status === "failed" && !(job.kind === "foto" && job.photosDeleted)) {
+      const jetzt = document.createElement("button");
+      jetzt.className = "small-btn";
+      jetzt.textContent = "Nochmal";
+      jetzt.setAttribute("aria-label", `${title}: noch einmal versuchen`);
+      jetzt.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        jetzt.disabled = true;
+        try {
+          await api(`/api/jobs/${job.id}/retry`, { method: "POST" });
+        } catch (err) {
+          alert(err.message);
+        }
+        refresh();
+      });
+      el.appendChild(jetzt);
+    }
 
     const open = () => {
       openDetail(job.id).catch((err) => {
@@ -389,15 +477,23 @@ function renderJobs(jobs) {
     };
     el.addEventListener("click", open);
     el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); }
+      if (e.target === el && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); open(); }
     });
     box.appendChild(el);
   }
 }
 
+$("moreBtn").addEventListener("click", () => {
+  listLimit = 200;
+  refresh();
+});
+
 async function refresh() {
   try {
-    const jobs = await api("/api/jobs?limit=50");
+    // Einer mehr, als gezeigt wird: So ist klar, ob es ältere gibt.
+    const alle = await api(`/api/jobs?limit=${Math.min(listLimit + 1, 200)}`);
+    const jobs = alle.slice(0, listLimit);
+    $("moreBtn").hidden = alle.length <= listLimit;
     renderJobs(jobs);
 
     // Solange etwas laeuft, haeufiger nachsehen.
@@ -492,33 +588,30 @@ async function openDetail(id) {
   if (job.mealieUrl) mLink.href = job.mealieUrl;
 
   const head = document.createElement("div");
-  // Ein Foto hat keine Adresse - dort wäre der Link nur ein toter Platzhalter.
-  const herkunft =
-    job.kind === "diktat"
-      ? `<p class="muted small">🎙️ Eigenes Diktat</p>`
-      : job.kind === "foto"
-      ? `<p class="muted small">📷 Eigenes Foto${
-          job.photos.length > 1 ? ` · ${job.photos.length} Bilder` : ""
-        }${job.parentId ? " · aus einem Stapel" : ""}</p>`
-      : `<p class="muted small">
-           <a href="${escapeHtml(job.url)}" target="_blank" rel="noopener">${escapeHtml(job.url)}</a>
-         </p>`;
+  const r = job.recipe;
+  const laeuft = job.status === "queued" || job.status === "running";
+  const eckdaten = r
+    ? [r.zeit_text, r.portionen?.replace(/^(\d+)(?=$| \()/, "$1 Portionen")]
+    : [];
   head.innerHTML = `
-    <h2>${escapeHtml(job.recipe ? `${job.recipe.emoji} ${job.recipe.titel}` : job.title || "Ohne Titel")}</h2>
-    ${herkunft}
+    <h2>${escapeHtml(r?.titel || job.title || (laeuft ? "Neues Rezept" : "Ohne Titel"))}</h2>
+    <p class="meta">${escapeHtml([...eckdaten, quelle(job)].filter(Boolean).join(" · "))}</p>
+    ${job.url ? `<p class="meta small"><a href="${escapeHtml(job.url)}" target="_blank" rel="noopener">Zur Quelle</a></p>` : ""}
     ${job.error ? `<p class="error">${escapeHtml(job.error)}</p>` : ""}
-    ${job.status === "failed" && job.step?.startsWith("Neuer Versuch") ? `<p class="muted">⏳ ${escapeHtml(job.step)}</p>` : ""}
-    ${!job.recipe && !job.error ? `<p class="muted">${escapeHtml(job.step || "Läuft …")}</p>` : ""}
+    ${job.status === "failed" && job.step?.startsWith("Neuer Versuch") ? `<p class="muted">${escapeHtml(job.step)}</p>` : ""}
+    ${laeuft ? `<p class="muted">${escapeHtml(job.step || "Wartet")}</p>` : ""}
+    ${job.aiNotice ? `<p class="muted small">${escapeHtml(job.aiNotice)}</p>` : ""}
   `;
   box.appendChild(head);
+  if (job.duplicate) box.appendChild(buildDuplicate(job));
+  if (job.review?.length) box.appendChild(buildReview(job));
 
-  if (job.textSource === "Stapel") {
+  if (istStapel(job)) {
     const hinweis = document.createElement("p");
     hinweis.className = "muted";
     hinweis.textContent =
-      "Aus diesen Fotos sind mehrere eigenständige Rezepte entstanden. " +
-      "Du findest sie im Verlauf als einzelne Einträge — jedes mit eigener " +
-      "Notion-Seite und eigener Korrekturansicht.";
+      "Aus diesen Seiten sind mehrere eigenständige Rezepte entstanden. " +
+      "Du findest sie im Verlauf als einzelne Einträge.";
     box.appendChild(hinweis);
   }
 
@@ -526,14 +619,13 @@ async function openDetail(id) {
     const hinweis = document.createElement("p");
     hinweis.className = "muted small";
     hinweis.textContent =
-      "Die Fotos wurden gelöscht, nachdem das Rezept in Notion stand. " +
-      "Das Rezept unten kannst du weiterhin bearbeiten und erneut speichern.";
+      "Die Fotos wurden nach dem Speichern vom Server gelöscht.";
     box.appendChild(hinweis);
   }
 
   // Die Vorlage mit anzeigen: Stimmt etwas am Rezept nicht, ist die erste
   // Frage immer, ob das Bild überhaupt lesbar war.
-  if (job.kind === "foto" && job.photos.length && !job.photosDeleted) {
+  if (job.kind === "foto" && !job.photosDeleted && job.photos.some((n) => !/\.pdf$/i.test(n))) {
     const galerie = document.createElement("div");
     galerie.className = "thumbs";
     job.photos.forEach((_, i) => {
@@ -552,19 +644,39 @@ async function openDetail(id) {
   }
 
   if (job.recipe) {
-    let editor = buildEditor(job);
+    // Zuerst zum Lesen. Das Formular kommt erst mit "Bearbeiten" oder einem
+    // Vorschlag der KI an dieselbe Stelle.
+    let inhalt = buildReader(job.recipe);
+    const zeige = (neu) => {
+      inhalt.replaceWith(neu);
+      inhalt = neu;
+    };
     // Worauf die naechste Anweisung aufbaut: erst das gespeicherte Rezept,
     // danach der letzte Vorschlag - so laesst er sich schrittweise verfeinern.
     let basis = null;
-    if (job.status === "done") box.appendChild(buildReviser(job, () => basis, (vorschlag) => {
-      // Der Vorschlag ersetzt nur das Formular - gespeichert ist noch nichts.
-      basis = vorschlag;
-      const neu = buildEditor({ ...job, recipe: vorschlag }, { vorschlag: true });
-      editor.replaceWith(neu);
-      editor = neu;
-      (neu.querySelector(".vorschlag") || neu).scrollIntoView({ behavior: "smooth", block: "start" });
-    }));
-    box.appendChild(editor);
+    if (job.status === "done") {
+      const reviser = buildReviser(job, () => basis, (vorschlag) => {
+        // Der Vorschlag ersetzt nur das Formular - gespeichert ist noch nichts.
+        basis = vorschlag;
+        zeige(buildEditor({ ...job, recipe: vorschlag }, { vorschlag: true }));
+        (inhalt.querySelector(".vorschlag") || inhalt).scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+      reviser.hidden = true;
+
+      const zeile = document.createElement("div");
+      zeile.className = "row";
+      const bearbeiten = knopf("Bearbeiten", "ghost wide", () => {
+        bearbeiten.disabled = true;
+        zeige(buildEditor(job));
+      });
+      const ki = knopf("Mit KI ändern", "ghost wide", () => {
+        reviser.hidden = !reviser.hidden;
+        if (!reviser.hidden) reviser.querySelector("textarea").focus();
+      });
+      zeile.append(bearbeiten, ki);
+      box.append(zeile, reviser);
+    }
+    box.appendChild(inhalt);
   }
 
   const actions = document.createElement("div");
@@ -629,15 +741,17 @@ async function openDetail(id) {
     actions.appendChild(retry);
   }
 
+  if (job.mealieSlug) actions.appendChild(buildCoverButton(job, actionMsg));
+
   const del = document.createElement("button");
   del.textContent = "Aus Verlauf löschen";
   del.className = "danger";
   wire(del, async () => {
     const frage =
-      job.textSource === "Stapel"
-        ? "Diesen Stapel und die daraus entstandenen Rezept-Einträge aus dem Verlauf " +
-          "löschen? Die Notion-Seiten bleiben bestehen."
-        : "Diesen Eintrag aus dem Verlauf löschen? Die Notion-Seite bleibt bestehen.";
+      istStapel(job)
+        ? "Diesen Stapel und die daraus entstandenen Einträge aus dem Verlauf löschen? " +
+          "Gespeicherte Rezepte bleiben bestehen."
+        : "Diesen Eintrag aus dem Verlauf löschen? Das gespeicherte Rezept bleibt bestehen.";
     if (!confirm(frage)) {
       del.disabled = false;
       return;
@@ -658,8 +772,137 @@ async function openDetail(id) {
     box.appendChild(details);
   }
 
+  if ($("overlay").hidden) $("overlay").scrollTop = 0;
   $("overlay").hidden = false;
   document.body.style.overflow = "hidden";
+}
+
+function knopf(text, klasse, onClick) {
+  const b = document.createElement("button");
+  b.className = klasse;
+  b.textContent = text;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+/* Das Rezept zum Lesen. */
+function buildReader(r) {
+  const box = document.createElement("div");
+  const zutaten = (r.zutaten || [])
+    .map(
+      (g) => `${r.zutaten.length > 1 ? `<h4>${escapeHtml(g.gruppe)}</h4>` : ""}
+        <ul class="lines">${g.eintraege
+          .map((e) => `<li>${escapeHtml([e.menge, e.zutat].filter(Boolean).join(" "))}</li>`)
+          .join("")}</ul>`,
+    )
+    .join("");
+  box.innerHTML = `
+    <section class="card"><h3>Zutaten</h3>${zutaten}</section>
+    <section class="card"><h3>Zubereitung</h3><ol class="steps">${(r.schritte || [])
+      .map((s) => `<li>${escapeHtml(s)}</li>`)
+      .join("")}</ol></section>
+    ${r.pro_tipp ? `<section class="card"><h3>Tipp</h3>${escapeHtml(r.pro_tipp)}</section>` : ""}`;
+  return box;
+}
+
+/* Hinweise zum Prüfen. "Passt so" räumt sie weg, Speichern auch. */
+function buildReview(job) {
+  const box = document.createElement("section");
+  box.className = "card notice";
+  box.innerHTML = `<h3>Bitte prüfen</h3><ul>${job.review
+    .map((t) => `<li>${escapeHtml(t)}</li>`)
+    .join("")}</ul>`;
+  const ok = knopf("Passt so", "ghost wide-btn", async () => {
+    ok.disabled = true;
+    try {
+      await api(`/api/jobs/${job.id}/checked`, { method: "POST" });
+      box.remove();
+      refresh();
+    } catch (err) {
+      ok.disabled = false;
+      alert(err.message);
+    }
+  });
+  box.appendChild(ok);
+  return box;
+}
+
+/* Ein sehr ähnliches Rezept steht schon in Mealie. Beide sind gespeichert -
+   hier fällt die Entscheidung, welches bleibt. */
+function buildDuplicate(job) {
+  const box = document.createElement("section");
+  box.className = "card notice";
+  box.innerHTML = `<h3>Hast du schon?</h3>
+    <p>In Mealie gibt es bereits <a href="${escapeHtml(job.duplicate.url)}" target="_blank" rel="noopener">${escapeHtml(
+      job.duplicate.name,
+    )}</a>. Zurzeit stehen beide dort.</p>`;
+  const msg = document.createElement("p");
+  msg.className = "msg err";
+  msg.hidden = true;
+  const stapel = document.createElement("div");
+  stapel.className = "stack";
+
+  const waehle = (text, aktion, frage) =>
+    knopf(text, "ghost", async () => {
+      if (frage && !confirm(frage)) return;
+      const alle = [...stapel.querySelectorAll("button")];
+      alle.forEach((b) => (b.disabled = true));
+      msg.hidden = true;
+      try {
+        await api(`/api/jobs/${job.id}/duplicate`, { method: "POST", body: JSON.stringify({ aktion }) });
+        if (aktion === "verwerfen") closeDetail();
+        else await openDetail(job.id);
+        refresh();
+      } catch (err) {
+        msg.hidden = false;
+        msg.textContent = err.message;
+        alle.forEach((b) => (b.disabled = false));
+      }
+    });
+  stapel.append(
+    waehle("Beide behalten", "behalten"),
+    waehle(
+      "Altes durch dieses ersetzen",
+      "ersetzen",
+      `Zutaten, Schritte und Bild von „${job.duplicate.name}“ werden überschrieben. Bewertung und Wochenplan bleiben. Fortfahren?`,
+    ),
+    waehle("Dieses verwerfen", "verwerfen", "Das neu erfasste Rezept wird aus Mealie und dem Verlauf gelöscht. Fortfahren?"),
+  );
+  box.append(stapel, msg);
+  return box;
+}
+
+/* Nach dem Kochen: das eigene Foto als Titelbild in Mealie. */
+function buildCoverButton(job, msg) {
+  const datei = document.createElement("input");
+  datei.type = "file";
+  datei.accept = "image/*";
+  const btn = knopf("Eigenes Foto als Titelbild", "ghost", () => datei.click());
+  datei.addEventListener("change", async () => {
+    const file = datei.files?.[0];
+    datei.value = "";
+    if (!file) return;
+    btn.disabled = true;
+    btn.textContent = "Wird hochgeladen …";
+    msg.hidden = true;
+    try {
+      const blob = await shrink(file);
+      const form = new FormData();
+      // Verkleinert ist es immer JPEG - unabhängig vom ursprünglichen Namen.
+      form.append("foto", blob, blob === file ? file.name || "foto.jpg" : "foto.jpg");
+      await upload(`/api/jobs/${job.id}/cover`, form);
+      msg.className = "msg ok";
+      msg.textContent = "Dein Foto ist jetzt das Titelbild in Mealie.";
+    } catch (err) {
+      msg.className = "msg err";
+      msg.textContent = err.message;
+    } finally {
+      msg.hidden = false;
+      btn.disabled = false;
+      btn.textContent = "Eigenes Foto als Titelbild";
+    }
+  });
+  return btn;
 }
 
 /**
@@ -668,12 +911,12 @@ async function openDetail(id) {
  * erst dort.
  */
 function buildReviser(job, getBasis, onVorschlag) {
-  const box = document.createElement("details");
-  box.className = "reviser";
-  box.innerHTML = `<summary>✨ Mit KI überarbeiten</summary>`;
+  const box = document.createElement("section");
+  box.className = "card";
+  box.innerHTML = `<h3>Was soll sich ändern?</h3>`;
 
   const ta = textarea("", 2);
-  ta.placeholder = "z. B. schärfer · ohne Sahne · für 2 statt 4 Personen · vegetarisch";
+  ta.placeholder = "Zum Beispiel ohne Sahne und für 2 statt 4 Personen";
   ta.maxLength = 2000;
 
   const los = document.createElement("button");
@@ -722,7 +965,7 @@ function buildEditor(job, { vorschlag = false } = {}) {
     const hinweis = document.createElement("p");
     hinweis.className = "msg vorschlag";
     hinweis.textContent =
-      "✨ Vorschlag der KI – noch nicht gespeichert. Prüfen, bei Bedarf anpassen, " +
+      "Vorschlag der KI – noch nicht gespeichert. Prüfen, bei Bedarf anpassen, " +
       "dann speichern. Verwerfen: Fenster schließen.";
     wrap.appendChild(hinweis);
   }
@@ -856,6 +1099,9 @@ function buildEditor(job, { vorschlag = false } = {}) {
         $("mealieLink").href = res.mealieUrl;
         $("mealieLink").hidden = false;
       }
+      document.querySelectorAll("#detail .notice h3").forEach((h) => {
+        if (h.textContent === "Bitte prüfen") h.parentElement.remove();
+      });
       refresh();
     } catch (err) {
       msg.className = "msg err";
@@ -897,6 +1143,161 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !$("overlay").hidden) closeDetail();
 });
 
+/* ── Einstellungen ────────────────────────────────────────────────────────── */
+
+const LOOK_KEY = "rezepte.look";
+const VORSCHLAEGE = [
+  "Immer für 4 Personen",
+  "Heißluft statt Ober-/Unterhitze",
+  "Auch Zeiten für den Airfryer",
+  "Schweinefleisch ersetzen",
+];
+
+function buildLook() {
+  const box = document.createElement("section");
+  box.className = "card";
+  box.innerHTML = `<h3>Darstellung</h3><div class="seg" style="margin:10px 0 0"></div>`;
+  const seg = box.querySelector(".seg");
+  let look = "";
+  try { look = localStorage.getItem(LOOK_KEY) || ""; } catch { /* egal */ }
+  for (const [wert, text] of [["", "Automatisch"], ["light", "Hell"], ["dark", "Dunkel"]]) {
+    const b = knopf(text, "", () => {
+      if (wert) document.documentElement.dataset.theme = wert;
+      else delete document.documentElement.dataset.theme;
+      try { localStorage.setItem(LOOK_KEY, wert); } catch { /* egal */ }
+      for (const x of seg.children) x.setAttribute("aria-pressed", String(x === b));
+    });
+    b.setAttribute("aria-pressed", String(wert === look));
+    seg.appendChild(b);
+  }
+  return box;
+}
+
+/* Vorlieben: ändern, ergänzen, abschalten oder löschen. Jede Änderung wird
+   sofort gespeichert und gilt ab dem nächsten Rezept. */
+function buildPreferences(items) {
+  const box = document.createElement("section");
+  box.className = "card";
+  box.innerHTML = `<h3>Meine Vorlieben</h3>
+    <p class="muted small" style="margin:4px 0 14px">Gelten für jedes neue Rezept. Was dafür geändert wurde, steht dabei.</p>
+    <div></div>`;
+  const liste = box.querySelector("div");
+  const msg = document.createElement("p");
+  msg.className = "msg";
+  msg.setAttribute("role", "status");
+  msg.hidden = true;
+
+  // Nacheinander speichern: Bei schnellen Änderungen gewinnt so immer die letzte.
+  let kette = Promise.resolve();
+  const sichern = () => {
+    const stand = items.filter((i) => i.text.trim().length >= 2).map((i) => ({ ...i }));
+    kette = kette.then(async () => {
+      msg.hidden = false;
+      try {
+        await api("/api/preferences", { method: "PUT", body: JSON.stringify({ items: stand }) });
+        msg.className = "msg ok";
+        msg.textContent = "Gespeichert.";
+      } catch (err) {
+        msg.className = "msg err";
+        msg.textContent = err.message;
+      }
+    });
+  };
+
+  const chips = document.createElement("div");
+  chips.className = "chips";
+  const zeichne = () => {
+    liste.innerHTML = "";
+    items.forEach((item, i) => {
+      const row = document.createElement("div");
+      row.className = item.aktiv ? "pref" : "pref aus";
+      const an = document.createElement("input");
+      an.type = "checkbox";
+      an.checked = item.aktiv;
+      an.setAttribute("aria-label", `${item.text || "Neue Vorliebe"} anwenden`);
+      an.addEventListener("change", () => {
+        item.aktiv = an.checked;
+        row.classList.toggle("aus", !item.aktiv);
+        sichern();
+      });
+      const text = input(item.text, "Zum Beispiel wenig Zucker");
+      text.maxLength = 200;
+      text.setAttribute("aria-label", "Vorliebe");
+      text.addEventListener("change", () => {
+        item.text = text.value.trim();
+        sichern();
+      });
+      text.addEventListener("keydown", (e) => e.key === "Enter" && text.blur());
+      const weg = knopf("", "icon-btn", () => {
+        items.splice(i, 1);
+        zeichne();
+        sichern();
+      });
+      weg.innerHTML = icon("x");
+      weg.setAttribute("aria-label", `${item.text || "Neue Vorliebe"} löschen`);
+      row.append(an, text, weg);
+      liste.appendChild(row);
+    });
+    chips.innerHTML = "";
+    for (const v of VORSCHLAEGE.filter((t) => !items.some((i) => i.text === t))) {
+      chips.appendChild(
+        knopf(`+ ${v}`, "", () => {
+          items.push({ text: v, aktiv: true });
+          zeichne();
+          sichern();
+        }),
+      );
+    }
+  };
+  zeichne();
+
+  const neu = knopf("Vorliebe hinzufügen", "ghost wide-btn", () => {
+    items.push({ text: "", aktiv: true });
+    zeichne();
+    liste.lastElementChild.querySelector("input[type=text]").focus();
+  });
+  neu.style.marginTop = "4px";
+  box.append(neu, chips, msg);
+  return box;
+}
+
+async function openSettings() {
+  releaseObjektUrls();
+  openJobId = null;
+  $("notionLink").hidden = true;
+  $("mealieLink").hidden = true;
+  const box = $("detail");
+  box.innerHTML = "<h2>Einstellungen</h2>";
+  box.appendChild(buildLook());
+
+  if (token) {
+    const platz = document.createElement("div");
+    box.appendChild(platz);
+    api("/api/preferences")
+      .then(({ items }) => platz.replaceWith(buildPreferences(items)))
+      .catch((err) => {
+        platz.className = "error";
+        platz.textContent = `Vorlieben nicht geladen: ${err.message}`;
+      });
+  }
+
+  const zugang = document.createElement("section");
+  zugang.className = "card";
+  zugang.innerHTML = `<h3>Zugang</h3><div class="stack" style="margin-top:10px">
+    <a class="ghost" href="/setup">Teilen-Menü einrichten</a></div>`;
+  zugang.querySelector(".stack").appendChild(
+    knopf("Zugriffs-Token ändern", "ghost", () => {
+      closeDetail();
+      $("tokenInput").value = token;
+      showSetup("");
+    }),
+  );
+  box.appendChild(zugang);
+  $("overlay").hidden = false;
+  $("overlay").scrollTop = 0;
+  document.body.style.overflow = "hidden";
+}
+
 /* ── Start ────────────────────────────────────────────────────────────────── */
 
 /* Aus dem Kurzbefehl heraus kommt der Link als ?url=… herein.
@@ -923,6 +1324,7 @@ function sharedUrlFromQuery(search) {
 const shared = sharedUrlFromQuery(location.search);
 if (shared) {
   $("urlInput").value = shared;
+  linkFieldChanged();
   // Parameter aus der Adresszeile nehmen, sonst wird beim Neuladen erneut gesendet.
   history.replaceState(null, "", location.pathname);
 }
