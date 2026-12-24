@@ -6,8 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Rezepte">
-<meta name="theme-color" content="#e9f0ea" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0f1815" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#1f4d38">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -18,7 +17,7 @@ try { const l = localStorage.getItem("rezepte.look"); if (l) document.documentEl
 </script>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="home">
 
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.300 1.300M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.300-1.300"/></symbol>
@@ -32,7 +31,22 @@ try { const l = localStorage.getItem("rezepte.look"); if (l) document.documentEl
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
 </defs></svg>
 
-<header class="top">
+<header class="top hero">
+  <!-- Dampfende Schüssel, rechts angeschnitten -->
+  <svg class="bowl" viewBox="0 0 220 170" aria-hidden="true">
+    <g fill="none" stroke="#b9e3c6" stroke-width="5" stroke-linecap="round" opacity=".55">
+      <path d="M78 52q-11-12 0-24t0-24"/><path d="M112 46q-11-12 0-24t0-24"/><path d="M146 52q-11-12 0-24t0-24"/>
+    </g>
+    <path d="M70 84q-26-4-34-26 26-2 40 20z" fill="#5fae6b"/><path d="M41 61q16 6 31 21" stroke="#3d8650" stroke-width="2.500" fill="none"/>
+    <path d="M158 82q4-26 28-34 5 26-18 40z" fill="#7cc487"/><path d="M182 53q-9 14-20 29" stroke="#4d9a5e" stroke-width="2.500" fill="none"/>
+    <circle cx="92" cy="80" r="19" fill="#d94a2b"/><path d="M80 72a15 15 0 0 1 12-7" stroke="#ff9d80" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <circle cx="132" cy="78" r="21" fill="#f2b84b"/><path d="M119 69a16 16 0 0 1 13-8" stroke="#ffe09a" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <circle cx="112" cy="86" r="16" fill="#c23a22"/>
+    <path d="M22 88h180q0 78-90 78T22 88z" fill="#f4eee0"/>
+    <path d="M150 88h52q0 78-90 78 58-14 38-78z" fill="#d9cfba"/>
+    <path d="M30 112q12 34 48 46" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" opacity=".8"/>
+    <rect x="14" y="82" width="196" height="13" rx="6.500" fill="#fffaf0"/>
+  </svg>
   <h1>Rezepte</h1>
   <button id="settingsBtn" class="icon-btn" title="Einstellungen" aria-label="Einstellungen"><svg class="i"><use href="#i-set"/></svg></button>
 </header>

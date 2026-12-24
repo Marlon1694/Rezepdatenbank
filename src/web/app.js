@@ -403,7 +403,7 @@ function quelle(job) {
 /* Das eine, was zu diesem Eintrag zu tun ist - das Wichtigste zuerst. */
 function jobNote(job) {
   if (job.status === "failed") {
-    return job.step?.startsWith("Neuer Versuch") ? job.step : job.error || "Hat nicht geklappt";
+    return job.step?.startsWith("Neuer Versuch") ? job.step.replace("automatisch um ", "") : job.error || "Hat nicht geklappt";
   }
   if (job.status !== "done") return "";
   const fehlt = Object.keys(job.targetErrors || {}).map((z) => ZIEL[z] || z);
@@ -437,7 +437,7 @@ function renderJobs(jobs) {
     const note = jobNote(job);
     el.className = note ? "job attention" : "job";
     el.innerHTML = `
-      <span class="tile">${icon(KIND_ICON[job.kind] || "link")}</span>
+      <span class="tile ${job.kind}">${icon(KIND_ICON[job.kind] || "link")}</span>
       <div class="job-main">
         <div class="job-title">${escapeHtml(title)}</div>
         ${note ? `<div class="job-note">${escapeHtml(note)}</div>` : ""}
@@ -792,7 +792,7 @@ function buildReader(r) {
     .map(
       (g) => `${r.zutaten.length > 1 ? `<h4>${escapeHtml(g.gruppe)}</h4>` : ""}
         <ul class="lines">${g.eintraege
-          .map((e) => `<li>${escapeHtml([e.menge, e.zutat].filter(Boolean).join(" "))}</li>`)
+          .map((e) => `<li><b>${escapeHtml(e.menge || "")}</b><span>${escapeHtml(e.zutat)}</span></li>`)
           .join("")}</ul>`,
     )
     .join("");
@@ -801,7 +801,7 @@ function buildReader(r) {
     <section class="card"><h3>Zubereitung</h3><ol class="steps">${(r.schritte || [])
       .map((s) => `<li>${escapeHtml(s)}</li>`)
       .join("")}</ol></section>
-    ${r.pro_tipp ? `<section class="card"><h3>Tipp</h3>${escapeHtml(r.pro_tipp)}</section>` : ""}`;
+    ${r.pro_tipp ? `<section class="card tip"><h3>Tipp</h3>${escapeHtml(r.pro_tipp)}</section>` : ""}`;
   return box;
 }
 
