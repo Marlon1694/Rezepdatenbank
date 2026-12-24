@@ -11,6 +11,7 @@ import {
 } from "./store.ts";
 import { runPipeline, runPhotoPipeline, runDictationPipeline } from "./pipeline.ts";
 import {
+  jobDir,
   photoPaths,
   photoOwner,
   removePhotos,
@@ -19,7 +20,10 @@ import {
 } from "./uploads.ts";
 import { getConfig } from "../config.ts";
 import type { PhotoReading } from "../extract/photo.ts";
+import type { Recipe } from "../llm/recipeSchema.ts";
 import { lohntNeuerAnlauf } from "../llm/gemini.ts";
+import { expandPdfs, isPdfName } from "../extract/pdf.ts";
+import { findSimilar, type SimilarRecipe } from "../mealie/similar.ts";
 
 /**
  * In-Process-Worker mit Nebenlaeufigkeit 1.
@@ -151,8 +155,18 @@ async function cleanupAfterSuccess(job: Job): Promise<void> {
   console.log(`[uploads] Bilder von ${besitzer} gelöscht — die Rezepte stehen in Notion.`);
 }
 
+/** Nur ein Hinweis - daran darf ein gespeichertes Rezept nicht scheitern. */
+async function similarOrNothing(recipe: Recipe, slug: string): Promise<SimilarRecipe | null> {
+  try {
+    return (await findSimilar(recipe, slug)) ?? null;
+  } catch (err) {
+    console.warn(`[mealie] Vergleich mit vorhandenen Rezepten nicht möglich: ${String(err)}`);
+    return null;
+  }
+}
+
 async function processOne(): Promise<boolean> {
-  const job = nextQueuedJob();
+  let job = nextQueuedJob();
   if (!job) return false;
 
   const startedAt = Date.now();
@@ -162,7 +176,8 @@ async function processOne(): Promise<boolean> {
   );
 
   try {
-    const onProgress = (step: string) => updateJob(job.id, { step });
+    const { id } = job;
+    const onProgress = (step: string) => updateJob(id, { step });
 
     if (job.kind === "foto" && job.photosDeleted) {
       throw new Error(
@@ -170,6 +185,13 @@ async function processOne(): Promise<boolean> {
           "Für einen neuen Anlauf müsstest du sie noch einmal hochladen. Das Rezept " +
           "selbst kannst du hier weiterhin bearbeiten und erneut speichern.",
       );
+    }
+
+    if (job.kind === "foto" && !job.parentId && job.photos.some(isPdfName)) {
+      onProgress("PDF wird geöffnet");
+      const photos = await expandPdfs(jobDir(id), job.photos, getConfig().maxPhotosPerJob);
+      updateJob(id, { photos });
+      job = { ...job, photos };
     }
 
     const result =
@@ -193,7 +215,7 @@ async function processOne(): Promise<boolean> {
               existingPageId: job.notionPageId ?? undefined,
               existingMealieSlug: job.mealieSlug ?? undefined,
               onProgress,
-              onTranscribed: (text) => updateJob(job.id, { transcript: text, textSource: "Diktat" }),
+              onTranscribed: (text) => updateJob(id, { transcript: text, textSource: "Diktat" }),
             })
           : await runPipeline(job.url, onProgress, false, {
               existingMealieSlug: job.mealieSlug ?? undefined,
@@ -207,6 +229,11 @@ async function processOne(): Promise<boolean> {
     autoVersuche.delete(job.id);
     const { publish } = result;
     const teilfehler = Object.keys(publish.errors).length > 0;
+    // Nur bei neu angelegten: Ein erneuter Lauf desselben Links aktualisiert ja.
+    const duplicate =
+      publish.mealie && !publish.mealie.updated
+        ? await similarOrNothing(result.recipe, publish.mealie.slug)
+        : job.duplicate;
 
     updateJob(job.id, {
       status: "done",
@@ -234,6 +261,8 @@ async function processOne(): Promise<boolean> {
       targetErrors: publish.errors,
       coverRef: result.coverRef ?? null,
       aiNotice: result.aiNotice ?? null,
+      review: result.review,
+      duplicate,
       durationMs: Date.now() - startedAt,
     });
 

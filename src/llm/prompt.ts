@@ -22,6 +22,8 @@ export interface PromptContext {
   knownIngredients?: string[];
   /** Zusatzfelder, fuer die es in der DB auch wirklich eine Spalte gibt. */
   extraFields?: ExtraField[];
+  /** Feste Vorlieben aus den Einstellungen - nur fuer neu erfasste Rezepte. */
+  vorlieben?: string[];
 }
 
 const EXTRA_TEXT: Record<ExtraField, string> = {
@@ -90,7 +92,9 @@ export async function buildPrompt(ctx: PromptContext): Promise<string> {
     .filter(Boolean)
     .join("\n");
 
-  const modus = buildModeSection(ctx.mode, ctx.fehlt);
+  const modus = [buildModeSection(ctx.mode, ctx.fehlt), buildPreferenceSection(ctx.vorlieben)]
+    .filter(Boolean)
+    .join("\n\n");
 
   const gefuellt = body
     .replace("{{BEKANNTE_TAGS}}", knownTags)
@@ -107,6 +111,30 @@ export async function buildPrompt(ctx: PromptContext): Promise<string> {
     return gefuellt.replace("{{MODUS}}", modus).trim();
   }
   return modus ? `${gefuellt.trim()}\n\n${modus}` : gefuellt.trim();
+}
+
+/** Die Vorlieben gehen dem Original vor - und jede Abweichung wird benannt. */
+export function buildPreferenceSection(vorlieben: string[] = []): string {
+  if (!vorlieben.length) return "";
+  return [
+    "## Meine Vorlieben",
+    "",
+    "Passe das Rezept an diese festen Vorlieben an:",
+    "",
+    ...vorlieben.map((v) => `- ${v}`),
+    "",
+    "- Diese Vorlieben gehen den Regeln „Originalangabe bleibt exakt stehen“ und „Nichts",
+    "  erfinden“ vor — aber nur, soweit sie das Rezept wirklich betreffen. Alles andere",
+    "  bleibt wie im Material.",
+    "- Steht im Material selbst ein ausdrücklicher Wunsch von mir (gesprochenes Diktat),",
+    "  hat der Vorrang.",
+    "- Andere Personenzahl: alle Mengen umrechnen, in `menge` und in `anzahl`, sinnvoll",
+    "  gerundet, und `portionen` anpassen. Die alte Menge schreibst du nicht daneben.",
+    "  Nennt das Material keine Personenzahl, schätze erst das Original und rechne dann um.",
+    "- Umluft oder Heißluft: Temperatur in der Regel 20 °C niedriger als Ober-/Unterhitze.",
+    "- Zutaten, Schritte und `schritte_zutaten` müssen danach zusammenpassen.",
+    "- Trage jede Änderung kurz in `angepasst` ein. Hast du nichts geändert, lass das Feld weg.",
+  ].join("\n");
 }
 
 /**

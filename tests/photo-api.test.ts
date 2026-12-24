@@ -131,7 +131,7 @@ describe("POST /api/jobs/foto", () => {
   it("weist ein fremdes Dateiformat ab und laesst nichts zurueck", async () => {
     const vorher = uploadDirs().length;
 
-    const { payload, headers } = multipart([{ name: "rezept.pdf", data: PNG }]);
+    const { payload, headers } = multipart([{ name: "rezept.docx", data: PNG }]);
     const res = await app.inject({
       method: "POST",
       url: "/api/jobs/foto",

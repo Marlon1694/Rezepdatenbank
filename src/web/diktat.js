@@ -1,5 +1,5 @@
 /* Rezept diktieren — als Text (Tastatur-Mikrofon), als Sprachmemo oder als
-   Aufnahme direkt in der App. Nutzt aus app.js: $, api, token, refresh. */
+   Aufnahme direkt in der App. Nutzt aus app.js: $, api, upload, refresh. */
 
 function diktatMeldung(text, art = "") {
   const m = $("diktatMsg");
@@ -9,7 +9,7 @@ function diktatMeldung(text, art = "") {
 }
 
 function diktatFertig() {
-  diktatMeldung("✓ Eingereiht. Das Rezept erscheint gleich im Verlauf.", "ok");
+  diktatMeldung("Eingereiht. Das Rezept erscheint gleich unten.", "ok");
   refresh();
 }
 
@@ -40,13 +40,7 @@ async function diktatHochladen(blob, name) {
   diktatMeldung("Aufnahme wird hochgeladen …");
   const form = new FormData();
   form.append("audio", blob, name);
-  const res = await fetch("/api/jobs/diktat/audio", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
-    body: form,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  await upload("/api/jobs/diktat/audio", form);
   diktatFertig();
 }
 
@@ -98,7 +92,7 @@ $("diktatRecord").addEventListener("click", async () => {
       stream.getTracks().forEach((t) => t.stop());
       const mime = recorder.mimeType || "audio/webm";
       aufnahme = null;
-      knopf.textContent = "🎙️ Aufnehmen";
+      $("diktatRecordLabel").textContent = "Aufnehmen";
       knopf.classList.remove("recording");
       try {
         await diktatHochladen(new Blob(chunks, { type: mime }), `diktat.${aufnahmeEndung(mime)}`);
@@ -113,10 +107,10 @@ $("diktatRecord").addEventListener("click", async () => {
       recorder,
       timer: setInterval(() => {
         const s = Math.floor((Date.now() - start) / 1000);
-        knopf.textContent = `⏹ Stopp (${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")})`;
+        $("diktatRecordLabel").textContent = `Stopp (${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")})`;
       }, 500),
     };
-    knopf.textContent = "⏹ Stopp (0:00)";
+    $("diktatRecordLabel").textContent = "Stopp (0:00)";
     knopf.classList.add("recording");
     diktatMeldung("Aufnahme läuft – sprich dein Rezept oder deinen Wunsch.");
   } catch (err) {

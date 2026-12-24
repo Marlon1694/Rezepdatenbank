@@ -18,6 +18,7 @@ const OPTIONAL = [
   "schwierigkeit",
   "zutaten_namen",
   "schritte_zutaten",
+  "angepasst",
 ] as const;
 
 export function revisePrompt(recipe: Recipe, anweisung: string): string {

@@ -173,12 +173,43 @@ const EXTENSION: Record<string, string> = {
   "image/heif": "heif",
 };
 
-async function uploadImage(slug: string, image: GeneratedImage): Promise<void> {
+export async function uploadImage(slug: string, image: GeneratedImage): Promise<void> {
   const extension = EXTENSION[image.mimeType] ?? "jpg";
   const form = new FormData();
   form.append("image", new Blob([new Uint8Array(image.data)], { type: image.mimeType }), `titelbild.${extension}`);
   form.append("extension", extension);
   await mealie(`/recipes/${encodeURIComponent(slug)}/image`, { method: "PUT", form });
+}
+
+/** Das Titelbild, wie es in Mealie liegt. */
+export async function downloadImage(recipeId: string): Promise<GeneratedImage | undefined> {
+  try {
+    const res = await fetch(
+      `${getConfig().mealieUrl}/api/media/recipes/${encodeURIComponent(recipeId)}/images/original.webp`,
+      { signal: AbortSignal.timeout(20_000) },
+    );
+    if (!res.ok) return undefined;
+    return { data: Buffer.from(await res.arrayBuffer()), mimeType: "image/webp" };
+  } catch {
+    return undefined; // Ohne Bild ersetzen ist besser als gar nicht.
+  }
+}
+
+export const getMealieRecipe = (slug: string) =>
+  mealie<MealieRecipe>(`/recipes/${encodeURIComponent(slug)}`);
+
+export async function deleteMealieRecipe(slug: string): Promise<void> {
+  await mealie(`/recipes/${encodeURIComponent(slug)}`, { method: "DELETE" });
+}
+
+/**
+ * Zwei Rezepte duerfen in Mealie nicht gleich heissen: Das zweite legt es als
+ * "Pfannkuchen (1)" an. Schriebe die App danach wieder "Pfannkuchen" hinein,
+ * lehnte Mealie das Speichern ab.
+ */
+export function mealieName(titel: string, vorhanden: string): string {
+  const rest = vorhanden.startsWith(titel) ? vorhanden.slice(titel.length) : undefined;
+  return rest !== undefined && /^ \(\d+\)$/.test(rest) ? vorhanden : titel;
 }
 
 /* ── Anlegen oder aktualisieren ───────────────────────────────────────────── */
@@ -229,9 +260,14 @@ export async function upsertMealieRecipe(input: MealieUpsertInput): Promise<Meal
     existing?.slug ??
     (await mealie<string>("/recipes", { method: "POST", json: { name: recipe.titel } }));
 
+  const name = mealieName(recipe.titel, (existing ?? (await getMealieRecipe(slug))).name);
+
   const gespeichert = await mealie<MealieRecipe>(`/recipes/${encodeURIComponent(slug)}`, {
     method: "PATCH",
-    json: mapRecipe(recipe, lookups, { sourceUrl: input.sourceUrl, aiNotice: input.aiNotice }),
+    json: {
+      ...mapRecipe(recipe, lookups, { sourceUrl: input.sourceUrl, aiNotice: input.aiNotice }),
+      name,
+    },
   });
   // Mealie leitet den Slug aus dem Namen ab - hat sich der Titel geaendert,
   // kann er nach dem Speichern ein anderer sein.

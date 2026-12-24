@@ -6,6 +6,9 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>Kurzbefehl einrichten</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>
+try { const l = localStorage.getItem("rezepte.look"); if (l) document.documentElement.dataset.theme = l; } catch {}
+</script>
 <link rel="stylesheet" href="style.css">
 <style>
   .val {

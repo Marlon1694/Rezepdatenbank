@@ -246,23 +246,31 @@ im anderen. Der Verlauf zeigt dann „⚠️ fehlt in Mealie", und **In Mealie
 nachtragen** schreibt das fertige Rezept dorthin — ohne neue KI-Anfrage und ohne
 das andere Ziel anzufassen.
 
-Mit Mealie kommt in der Web-App eine Karte **🍽️ Küche** dazu:
-
-- **Wochenplan** — die KI plant aus deinen Rezepten und meidet, was zuletzt dran war; erst „Übernehmen" schreibt in Mealie
-- **Einkauf** — alle Zutaten der Woche zusammengefasst, Vorrätiges abgewählt; erst „Freigeben" schreibt in die Einkaufsliste, von der Atelier nach Bring! synchronisiert
-- **Was kochen?** — passende Rezepte zu dem, was da ist
-
-Direkt verlinkbar als `…/#wochenplan`, `…/#einkauf`, `…/#kochen` — etwa aus einer
-Home-Assistant-Benachrichtigung am Sonntag (Beispiel in `docs/mealie.md`).
+Wochenplan, Einkauf und Kochen laufen in Mealie und Home Assistant. Die Web-App
+zeigt nur die Erfassung; ihre Ansichten `…/#wochenplan`, `…/#einkauf` und
+`…/#kochen` sind weiter direkt verlinkbar — etwa aus der Sonntags-Erinnerung
+(Beispiel in `docs/mealie.md`).
 
 Den Bestand übernimmt `npm run migrate:mealie` (erst Probelauf, dann mit
 `-- --ausfuehren`). Mit `NOTION_ENABLED=false` geht später alles nur noch nach
 Mealie.
 
+## Prüfen, Doppelte, Vorlieben
+
+- **Bitte prüfen** — hat die KI etwas geschätzt, ergänzt oder nicht lesen können, steht
+  es im Verlauf. „Passt so" oder Speichern räumt den Hinweis weg.
+- **Hast du schon?** — steht in Mealie ein sehr ähnliches Rezept, fragt die App nach:
+  beide behalten, das alte ersetzen (Bewertung und Wochenplan bleiben) oder das neue
+  verwerfen. Bis dahin sind beide gespeichert.
+- **Vorlieben** — unter *Einstellungen*, etwa „Immer für 4 Personen". Jederzeit zu ändern,
+  gilt ab dem nächsten neuen Rezept. Was dafür geändert wurde, steht am Rezept.
+- **Mehrere Links** — einfach untereinander einfügen, bis zu 50.
+- **Eigenes Foto** — im Rezept als neues Titelbild für Mealie hochladen.
+
 ## Abfotografierte Rezepte
 
 Kochbuchseite, Zeitschrift, handschriftliche Karte, Bildschirmfoto — in der Web-App
-unter **📷 Rezept abfotografieren**.
+unter **Foto**. Auch **PDFs** gehen: Jede Seite wird wie ein Foto gelesen.
 
 **Du musst nicht vorsortieren.** Fotografiere der Reihe nach und lade alles auf
 einmal hoch — bis zu `MAX_PHOTOS_PER_JOB` Bilder, standardmäßig 60. Die Aufteilung

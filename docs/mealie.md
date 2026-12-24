@@ -221,7 +221,9 @@ deiner Freigabe in „Wocheneinkauf", und nur diese Liste hat eine Regel nach Br
 
 ## Wochenplan, Einkauf, Was kochen?
 
-In der Web-App gibt es mit Mealie eine Karte **🍽️ Küche**:
+Planen und einkaufen läuft in Atelier und Mealie. Die App selbst zeigt nur noch die
+Erfassung; ihre drei Küchen-Ansichten gibt es weiter über einen Direktlink:
+`…:3000/#wochenplan`, `…/#einkauf` und `…/#kochen`.
 
 | | |
 |---|---|

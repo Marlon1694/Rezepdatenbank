@@ -6,18 +6,49 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Rezepte">
-<meta name="theme-color" content="#1f7a4d">
+<meta name="theme-color" content="#1f4d38">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.svg">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <title>Rezepte</title>
+<!-- Vor dem Stylesheet, damit die gewählte Darstellung nicht erst aufblitzt. -->
+<script>
+try { const l = localStorage.getItem("rezepte.look"); if (l) document.documentElement.dataset.theme = l; } catch {}
+</script>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="home">
 
-<header class="top">
-  <h1>🍲 Rezepte</h1>
-  <button id="settingsBtn" class="icon-btn" title="Einstellungen" aria-label="Einstellungen">⚙︎</button>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.700-5.700l-1.300 1.300M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.700 5.700l1.300-1.300"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.500 11.500a6.500 6.500 0 0 0 13 0M12 18v3"/></symbol>
+  <symbol id="i-cam" viewBox="0 0 24 24"><path d="M4 8h3.500L9 5.500h6L16.500 8H20a1 1 0 0 1 1 1v9.500a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.500" r="3.500"/></symbol>
+  <symbol id="i-img" viewBox="0 0 24 24"><rect x="3.500" y="4.500" width="17" height="15" rx="3"/><path d="M4 16l4.500-4.500 4 4 2.500-2.500 5 5"/><circle cx="15.500" cy="9" r="1.300"/></symbol>
+  <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M6 3.500h8l4.500 4.500v11a1.500 1.500 0 0 1-1.500 1.500H6A1.500 1.500 0 0 1 4.500 19V5A1.500 1.500 0 0 1 6 3.500zM14 3.500V8h4.500M8 12.500h7M8 16h5"/></symbol>
+  <symbol id="i-set" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-go" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</defs></svg>
+
+<header class="top hero">
+  <!-- Dampfende Schüssel, rechts angeschnitten -->
+  <svg class="bowl" viewBox="0 0 220 170" aria-hidden="true">
+    <g fill="none" stroke="#b9e3c6" stroke-width="5" stroke-linecap="round" opacity=".55">
+      <path d="M78 52q-11-12 0-24t0-24"/><path d="M112 46q-11-12 0-24t0-24"/><path d="M146 52q-11-12 0-24t0-24"/>
+    </g>
+    <path d="M70 84q-26-4-34-26 26-2 40 20z" fill="#5fae6b"/><path d="M41 61q16 6 31 21" stroke="#3d8650" stroke-width="2.500" fill="none"/>
+    <path d="M158 82q4-26 28-34 5 26-18 40z" fill="#7cc487"/><path d="M182 53q-9 14-20 29" stroke="#4d9a5e" stroke-width="2.500" fill="none"/>
+    <circle cx="92" cy="80" r="19" fill="#d94a2b"/><path d="M80 72a15 15 0 0 1 12-7" stroke="#ff9d80" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <circle cx="132" cy="78" r="21" fill="#f2b84b"/><path d="M119 69a16 16 0 0 1 13-8" stroke="#ffe09a" stroke-width="4" fill="none" stroke-linecap="round"/>
+    <circle cx="112" cy="86" r="16" fill="#c23a22"/>
+    <path d="M22 88h180q0 78-90 78T22 88z" fill="#f4eee0"/>
+    <path d="M150 88h52q0 78-90 78 58-14 38-78z" fill="#d9cfba"/>
+    <path d="M30 112q12 34 48 46" stroke="#fff" stroke-width="5" fill="none" stroke-linecap="round" opacity=".8"/>
+    <rect x="14" y="82" width="196" height="13" rx="6.500" fill="#fffaf0"/>
+  </svg>
+  <h1>Rezepte</h1>
+  <button id="settingsBtn" class="icon-btn" title="Einstellungen" aria-label="Einstellungen"><svg class="i"><use href="#i-set"/></svg></button>
 </header>
 
 <main>
@@ -31,97 +62,81 @@
     <p id="setupError" class="error" hidden></p>
   </section>
 
-  <section id="submit" class="card" hidden>
-    <label for="urlInput">Link zu einem Rezept</label>
-    <div class="row">
-      <input id="urlInput" type="url" inputmode="url" autocomplete="off"
-             placeholder="https://www.tiktok.com/…">
-      <button id="pasteBtn" class="ghost" title="Aus Zwischenablage einfügen">📋</button>
-    </div>
-    <button id="submitBtn" class="primary">Rezept erfassen</button>
-    <p id="submitMsg" class="msg" hidden></p>
-    <p class="muted small">YouTube, Instagram, TikTok, Food-Blogs — alles was einen Link hat.</p>
-  </section>
-
-  <!-- Diktat -->
-  <section id="diktatCard" class="card" hidden>
-    <h2 class="card-title">🎙️ Rezept diktieren</h2>
-    <textarea id="diktatText" rows="4"
-      placeholder="Sprich oder tippe – z.B. „Mach mir was aus Kartoffeln und Schnitzel für vier Personen“ oder ein ganzes Rezept mit Mengen und Schritten."></textarea>
-    <p class="muted small" id="diktatTipp">
-      Tipp: Auf der iPhone-Tastatur das <strong>Mikrofon</strong> antippen und lossprechen.
-    </p>
-    <button id="diktatSubmit" class="primary">Rezept erstellen</button>
-    <div class="row diktat-row">
-      <button id="diktatRecord" class="ghost wide" hidden>🎙️ Aufnehmen</button>
-      <button id="diktatUploadBtn" class="ghost wide">Sprachmemo hochladen</button>
-    </div>
-    <input id="diktatFile" type="file" accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg,.caf" hidden>
-    <p id="diktatMsg" class="msg" hidden></p>
-    <p class="muted small">
-      Ein kurzer Wunsch wird zu einem ganzen Rezept, ein ausführliches Diktat wird
-      übernommen und nur ergänzt. Was die KI hinzufügt, ist im Rezept markiert.
-    </p>
-  </section>
-
-  <!-- Abfotografiertes Rezept -->
-  <section id="photoCard" class="card" hidden>
-    <h2 class="card-title">📷 Rezept abfotografieren</h2>
-
-    <div class="row">
-      <button id="cameraBtn" class="ghost wide">Kamera</button>
-      <button id="pickBtn" class="ghost wide">Aus Fotos wählen</button>
+  <!-- Erfassen: Link, Diktat oder Foto -->
+  <section id="capture" class="card" hidden>
+    <div class="seg" id="modes" role="tablist" aria-label="Rezept erfassen per">
+      <button role="tab" id="tab-link" data-mode="link" aria-controls="mode-link" aria-selected="true"><svg class="i"><use href="#i-link"/></svg>Link</button>
+      <button role="tab" id="tab-diktat" data-mode="diktat" aria-controls="mode-diktat" aria-selected="false" hidden><svg class="i"><use href="#i-mic"/></svg>Diktat</button>
+      <button role="tab" id="tab-foto" data-mode="foto" aria-controls="mode-foto" aria-selected="false" hidden><svg class="i"><use href="#i-cam"/></svg>Foto</button>
     </div>
 
-    <!-- Zwei Felder: "capture" öffnet direkt die Kamera, ohne es geht es in
-         die Mediathek. Ein Feld kann nicht beides. -->
-    <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden>
-    <input id="pickInput" type="file" accept="image/*" multiple hidden>
+    <div id="mode-link" role="tabpanel" aria-labelledby="tab-link">
+      <div class="link-field">
+        <textarea id="urlInput" rows="1" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off"
+          spellcheck="false" enterkeyhint="go" aria-label="Link zu einem Rezept" placeholder="https://"></textarea>
+        <button id="pasteBtn" class="text-btn">Einfügen</button>
+      </div>
+      <button id="submitBtn" class="primary">Rezept erstellen</button>
+      <p id="submitMsg" class="msg" role="status" hidden></p>
+      <p class="muted small">TikTok, Instagram, YouTube oder Food-Blog. Auch mehrere Links auf einmal.</p>
+    </div>
 
-    <div id="thumbs" class="thumbs" hidden></div>
+    <div id="mode-diktat" role="tabpanel" aria-labelledby="tab-diktat" hidden>
+      <textarea id="diktatText" rows="3" aria-label="Rezept diktieren"
+        placeholder="Mach mir was aus Kartoffeln und Schnitzel für vier Personen"></textarea>
+      <div class="row pair">
+        <button id="diktatRecord" class="ghost wide" hidden><svg class="i"><use href="#i-mic"/></svg><span id="diktatRecordLabel">Aufnehmen</span></button>
+        <button id="diktatUploadBtn" class="ghost wide">Sprachmemo</button>
+      </div>
+      <input id="diktatFile" type="file" accept="audio/*,.m4a,.mp3,.wav,.webm,.ogg,.caf" hidden>
+      <button id="diktatSubmit" class="primary">Rezept erstellen</button>
+      <p id="diktatMsg" class="msg" role="status" hidden></p>
+      <details class="more">
+        <summary>So funktioniert es</summary>
+        <p>Am einfachsten auf der iPhone-Tastatur das Mikrofon antippen und lossprechen. Ein kurzer
+          Wunsch wird zu einem ganzen Rezept, ein ausführliches Diktat wird übernommen und nur ergänzt.
+          Was die KI hinzufügt, ist im Rezept markiert.</p>
+      </details>
+    </div>
 
-    <button id="photoSubmit" class="primary" hidden>Rezept aus Fotos erstellen</button>
-    <p id="photoMsg" class="msg" hidden></p>
-    <p class="muted small">
-      Kochbuchseite, Zeitschrift, handschriftliche Karte oder Bildschirmfoto.
-      <strong>Du musst nicht vorsortieren:</strong> Stehen mehrere Rezepte auf einer
-      Seite, werden daraus mehrere Einträge. Zieht sich eines über zwei Seiten,
-      wird es wieder zusammengefügt. Du kannst auch ein ganzes Kochbuch der Reihe
-      nach abfotografieren und alles auf einmal hochladen.
-    </p>
-    <p class="muted small">
-      Zeigt ein Bild das fertige Gericht, wird es das Titelbild.
-      Nach dem erfolgreichen Durchlauf werden die Fotos vom Server gelöscht.
-    </p>
-  </section>
-
-  <!-- Küche: nur mit Mealie -->
-  <section id="kitchenCard" class="card" hidden>
-    <h2 class="card-title">🍽️ Küche</h2>
-    <div class="kitchen-buttons">
-      <button class="ghost" data-view="wochenplan">📅<span>Wochenplan</span></button>
-      <button class="ghost" data-view="einkauf">🛒<span>Einkauf</span></button>
-      <button class="ghost" data-view="kochen">🥕<span>Was kochen?</span></button>
+    <div id="mode-foto" role="tabpanel" aria-labelledby="tab-foto" hidden>
+      <div class="row pair">
+        <button id="cameraBtn" class="ghost tall"><svg class="i"><use href="#i-cam"/></svg>Kamera</button>
+        <button id="pickBtn" class="ghost tall"><svg class="i"><use href="#i-img"/></svg>Fotos</button>
+        <button id="pdfBtn" class="ghost tall" hidden><svg class="i"><use href="#i-pdf"/></svg>PDF</button>
+      </div>
+      <!-- Getrennte Felder: "capture" öffnet direkt die Kamera, ohne es geht es
+           in die Mediathek. Ein Feld kann nicht beides. -->
+      <input id="cameraInput" type="file" accept="image/*" capture="environment" hidden>
+      <input id="pickInput" type="file" accept="image/*" multiple hidden>
+      <input id="pdfInput" type="file" accept="application/pdf,.pdf" multiple hidden>
+      <div id="thumbs" class="thumbs" hidden></div>
+      <button id="photoSubmit" class="primary" disabled>Rezept erstellen</button>
+      <p id="photoMsg" class="msg" role="status" hidden></p>
+      <details class="more">
+        <summary>Mehrere Seiten oder Rezepte?</summary>
+        <p>Einfach alles auf einmal hochladen, du musst nichts sortieren. Mehrere Rezepte werden
+          getrennt, Doppelseiten zusammengefügt. Zeigt ein Bild das fertige Gericht, wird es das
+          Titelbild. Danach werden die Dateien vom Server gelöscht.</p>
+      </details>
     </div>
   </section>
 
   <section id="listSection" hidden>
-    <div class="list-head">
-      <h2>Verlauf</h2>
-      <button id="refreshBtn" class="ghost small-btn">Aktualisieren</button>
-    </div>
+    <h2>Zuletzt erfasst</h2>
     <div id="jobs" class="jobs"></div>
-    <p id="empty" class="muted" hidden>Noch nichts erfasst. Wirf oben einen Link ein — oder fotografiere ein Rezept ab.</p>
+    <button id="moreBtn" class="ghost wide-btn" hidden>Ältere anzeigen</button>
+    <p id="empty" class="muted" hidden>Noch nichts erfasst. Füge oben einen Link ein oder fotografiere ein Rezept ab.</p>
   </section>
 </main>
 
-<!-- Detailansicht -->
-<div id="overlay" class="overlay" hidden>
+<!-- Detailansicht, Einstellungen -->
+<div id="overlay" class="overlay" role="dialog" aria-modal="true" hidden>
   <div class="sheet">
     <header class="sheet-head">
-      <button id="closeDetail" class="ghost">← Zurück</button>
-      <a id="notionLink" class="ghost" target="_blank" rel="noopener" hidden>Notion ↗</a>
-      <a id="mealieLink" class="ghost" target="_blank" rel="noopener" hidden>Mealie ↗</a>
+      <button id="closeDetail" class="text-btn"><svg class="i"><use href="#i-back"/></svg>Zurück</button>
+      <a id="notionLink" class="text-btn" target="_blank" rel="noopener" hidden>In Notion öffnen</a>
+      <a id="mealieLink" class="text-btn" target="_blank" rel="noopener" hidden>In Mealie öffnen</a>
     </header>
     <div id="detail" class="detail"></div>
   </div>

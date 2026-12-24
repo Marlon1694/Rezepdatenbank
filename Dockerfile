@@ -22,12 +22,14 @@ FROM node:22-slim
 
 # ffmpeg   : Tonspur auf 16 kHz Mono umrechnen
 # python3  : traegt yt-dlp und faster-whisper
+# poppler-utils: macht aus PDF-Seiten Bilder
 # ca-certificates: sonst scheitert jeder HTTPS-Abruf
 RUN apt-get update && apt-get install -y --no-install-recommends \
       python3 \
       python3-pip \
       python3-venv \
       ffmpeg \
+      poppler-utils \
       ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 

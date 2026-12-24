@@ -109,6 +109,8 @@ const ConfigSchema = z.object({
    */
   maxPhotosPerJob: z.coerce.number().int().positive().default(60),
   maxPhotoBytes: z.coerce.number().int().positive().default(12 * 1024 * 1024),
+  /** PDFs duerfen groesser sein als ein Foto - Rezepthefte bringen Bilder mit. */
+  maxPdfBytes: z.coerce.number().int().positive().default(40 * 1024 * 1024),
   /**
    * Wie viele Bilder pro Leseanfrage an das Modell gehen. Ein ganzes Kochbuch
    * in einem Rutsch waere weder vom Kontext noch von der Sorgfalt her sinnvoll:
@@ -237,6 +239,7 @@ export function getConfig(): Config {
     whisperComputeType: process.env.WHISPER_COMPUTE_TYPE,
     maxPhotosPerJob: process.env.MAX_PHOTOS_PER_JOB,
     maxPhotoBytes: process.env.MAX_PHOTO_BYTES,
+    maxPdfBytes: process.env.MAX_PDF_BYTES,
     visionChunkSize: process.env.VISION_CHUNK_SIZE,
     deletePhotosAfterSuccess: process.env.DELETE_PHOTOS_AFTER_SUCCESS,
     photoRetentionDays: process.env.PHOTO_RETENTION_DAYS,

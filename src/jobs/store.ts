@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { getConfig } from "../config.ts";
 import type { Recipe } from "../llm/recipeSchema.ts";
 import type { PhotoReading } from "../extract/photo.ts";
+import type { SimilarRecipe } from "../mealie/similar.ts";
 
 /**
  * "draft" ist die Zwischenstufe eines Foto-Jobs: Die Zeile existiert schon
@@ -78,6 +79,10 @@ export interface Job {
    * mindestens ein Ziel erreicht hat - der Rest laesst sich nachholen.
    */
   targetErrors: Partial<Record<"notion" | "mealie", string>>;
+  /** Was einen Blick wert ist (siehe review.ts). Leer, sobald du es bestaetigt hast. */
+  review: string[];
+  /** Ein sehr aehnliches Rezept, das schon in Mealie steht - wartet auf deine Entscheidung. */
+  duplicate: SimilarRecipe | null;
   createdAt: string;
   updatedAt: string;
   durationMs: number | null;
@@ -107,6 +112,8 @@ interface Row {
   cover_ref: string | null;
   ai_notice: string | null;
   target_errors_json: string | null;
+  review_json: string | null;
+  duplicate_json: string | null;
   created_at: string;
   updated_at: string;
   duration_ms: number | null;
@@ -146,6 +153,8 @@ function connect(): Database.Database {
       cover_ref       TEXT,
       ai_notice       TEXT,
       target_errors_json TEXT,
+      review_json     TEXT,
+      duplicate_json  TEXT,
       created_at      TEXT NOT NULL,
       updated_at      TEXT NOT NULL,
       duration_ms     INTEGER
@@ -213,6 +222,8 @@ function migrate(handle: Database.Database): void {
     ["cover_ref", `ALTER TABLE jobs ADD COLUMN cover_ref TEXT`],
     ["ai_notice", `ALTER TABLE jobs ADD COLUMN ai_notice TEXT`],
     ["target_errors_json", `ALTER TABLE jobs ADD COLUMN target_errors_json TEXT`],
+    ["review_json", `ALTER TABLE jobs ADD COLUMN review_json TEXT`],
+    ["duplicate_json", `ALTER TABLE jobs ADD COLUMN duplicate_json TEXT`],
   ];
   for (const [spalte, sql] of nachtraeglich) {
     if (!vorhanden.has(spalte)) {
@@ -248,6 +259,8 @@ function toJob(row: Row): Job {
     coverRef: row.cover_ref ?? null,
     aiNotice: row.ai_notice ?? null,
     targetErrors: row.target_errors_json ? JSON.parse(row.target_errors_json) : {},
+    review: row.review_json ? (JSON.parse(row.review_json) as string[]) : [],
+    duplicate: row.duplicate_json ? (JSON.parse(row.duplicate_json) as SimilarRecipe) : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     durationMs: row.duration_ms,
@@ -400,6 +413,8 @@ type Patch = Partial<{
   coverRef: string | null;
   aiNotice: string | null;
   targetErrors: Partial<Record<"notion" | "mealie", string>>;
+  review: string[];
+  duplicate: SimilarRecipe | null;
   durationMs: number | null;
 }>;
 
@@ -423,6 +438,8 @@ const COLUMN: Record<keyof Patch, string> = {
   coverRef: "cover_ref",
   aiNotice: "ai_notice",
   targetErrors: "target_errors_json",
+  review: "review_json",
+  duplicate: "duplicate_json",
   durationMs: "duration_ms",
 };
 
@@ -432,9 +449,9 @@ export function updateJob(id: string, patch: Patch): void {
 
   for (const [key, value] of Object.entries(patch) as Array<[keyof Patch, unknown]>) {
     sets.push(`${COLUMN[key]} = ?`);
-    if (key === "recipe" || key === "reading" || key === "photos") {
+    if (key === "recipe" || key === "reading" || key === "photos" || key === "duplicate") {
       values.push(value ? JSON.stringify(value) : null);
-    } else if (key === "targetErrors") {
+    } else if (key === "targetErrors" || key === "review") {
       const leer = !value || Object.keys(value as object).length === 0;
       values.push(leer ? null : JSON.stringify(value));
     } else if (key === "notionUpdated" || key === "photosDeleted") {
