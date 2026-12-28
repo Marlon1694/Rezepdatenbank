@@ -140,7 +140,10 @@ function linkFieldChanged() {
   const n = linksIn(f.value).length;
   $("submitBtn").textContent = n > 1 ? `${n} Rezepte erstellen` : "Rezept erstellen";
 }
-$("urlInput").addEventListener("input", linkFieldChanged);
+$("urlInput").addEventListener("input", () => {
+  linkFieldChanged();
+  $("submitMsg").hidden = true;
+});
 
 async function submitUrl(auto = false) {
   const input = $("urlInput");
@@ -191,18 +194,46 @@ $("urlInput").addEventListener("keydown", (e) => {
   }
 });
 
+/* navigator.clipboard gibt es nur über https. Im Heimnetz läuft die App über
+   http - dort hilft der ältere Einfügen-Befehl: Safari zeigt dann seine Blase
+   "Einsetzen". Klappt auch der nicht, sagt die App, wie es von Hand geht. */
 $("pasteBtn").addEventListener("click", async () => {
-  try {
-    const text = await navigator.clipboard.readText();
-    if (text) {
-      // Steht schon ein Link da, kommt der nächste dazu.
-      const bisher = $("urlInput").value.trim();
-      $("urlInput").value = bisher ? `${bisher}\n${text.trim()}` : text.trim();
-      linkFieldChanged();
+  const f = $("urlInput");
+  const msg = $("submitMsg");
+  msg.hidden = true;
+  // Steht schon ein Link da, kommt der nächste in eine neue Zeile.
+  const bisher = f.value.trim();
+  const start = bisher ? `${bisher}\n` : "";
+
+  if (navigator.clipboard?.readText) {
+    try {
+      const text = (await navigator.clipboard.readText()).trim();
+      if (text) {
+        f.value = start + text;
+        linkFieldChanged();
+        return;
+      }
+    } catch {
+      /* Nicht erlaubt - dann von Hand. */
     }
-  } catch {
-    $("urlInput").focus();
+  } else {
+    // Ohne await davor: Safari erlaubt beides nur direkt beim Antippen.
+    f.value = start;
+    f.focus();
+    f.setSelectionRange(start.length, start.length);
+    let ok = false;
+    try { ok = document.execCommand("paste"); } catch { /* dann von Hand */ }
+    if (ok && f.value.trim() !== bisher) {
+      linkFieldChanged();
+      return;
+    }
+    f.value = bisher;
+    linkFieldChanged();
   }
+  f.focus();
+  msg.className = "msg";
+  msg.textContent = "Bitte lange in das Feld tippen und „Einsetzen“ wählen.";
+  msg.hidden = false;
 });
 
 /* ── Fotos ────────────────────────────────────────────────────────────────── */
