@@ -3,11 +3,12 @@ import { readFileSync } from "node:fs";
 
 /** Die Web-App hat keinen Build-Schritt - die Datei wird so geladen, wie sie ist. */
 const quelle = readFileSync(new URL("../src/web/portionen.js", import.meta.url), "utf8");
-const { skaliereMenge, lesePortionen, schritteMitMengen } = new Function(
-  `${quelle}; return { skaliereMenge, lesePortionen, schritteMitMengen };`,
+const { skaliereMenge, lesePortionen, schritteMitMengen, zerlegeZutat } = new Function(
+  `${quelle}; return { skaliereMenge, lesePortionen, schritteMitMengen, zerlegeZutat };`,
 )() as {
   skaliereMenge: (t: string, f: number) => string;
   lesePortionen: (t: string | null) => { zahl: number | null; rest: string };
+  zerlegeZutat: (m: string, z: string) => Record<string, unknown>;
   schritteMitMengen: (s: string[]) => number[];
 };
 
@@ -43,4 +44,13 @@ it("liest Portionen in allen vorkommenden Formen", () => {
 
 it("findet Schritte mit Mengen, aber keine Zeiten und Temperaturen", () => {
   expect(schritteMitMengen(["Bei 200 °C 30 Minuten backen.", "100 g Butter schmelzen."])).toEqual([2]);
+});
+
+it("zerlegt von Hand eingegebene Zutaten, aber nur wenn es glatt aufgeht", () => {
+  expect(zerlegeZutat("2 EL", "Olivenöl, mild")).toEqual({ anzahl: 2, einheit: "EL", lebensmittel: "Olivenöl" });
+  expect(zerlegeZutat("1 1/2 TL", "Salz")).toEqual({ anzahl: 1.5, einheit: "TL", lebensmittel: "Salz" });
+  expect(zerlegeZutat("1-2", "Zwiebeln")).toEqual({ anzahl: 1, lebensmittel: "Zwiebeln" });
+  expect(zerlegeZutat("½ Bund", "Petersilie")).toMatchObject({ anzahl: 0.5, einheit: "Bund" });
+  expect(zerlegeZutat("1 Dose (400 g)", "Tomaten")).toEqual({});
+  expect(zerlegeZutat("etwas", "Pfeffer")).toEqual({});
 });

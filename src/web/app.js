@@ -10,6 +10,9 @@ let pollTimer = null;
 let openJobId = null;
 /* Lief das geöffnete Rezept noch, als es geöffnet wurde? */
 let openJobPending = false;
+/* Ungespeicherte Eingaben im Formular? */
+let editorDirty = false;
+const verwerfenOk = () => !editorDirty || confirm("Deine Änderungen sind noch nicht gespeichert. Verwerfen?");
 
 try {
   token = localStorage.getItem(TOKEN_KEY) || "";
@@ -613,6 +616,7 @@ async function openDetail(id) {
   const box = $("detail");
   // Beim Wechsel auf einen anderen Job die Bilder des vorigen freigeben.
   releaseObjektUrls();
+  editorDirty = false;
   box.innerHTML = "";
 
   const link = $("notionLink");
@@ -687,11 +691,17 @@ async function openDetail(id) {
     // Worauf die naechste Anweisung aufbaut: erst das gespeicherte Rezept,
     // danach der letzte Vorschlag - so laesst er sich schrittweise verfeinern.
     let basis = null;
+    const gespeichert = (recipe) => {
+      job.recipe = recipe;
+      basis = null;
+    };
     if (job.status === "done") {
       const reviser = buildReviser(job, () => basis, (vorschlag) => {
         // Der Vorschlag ersetzt nur das Formular - gespeichert ist noch nichts.
         basis = vorschlag;
-        zeige(buildEditor({ ...job, recipe: vorschlag }, { vorschlag: true }));
+        zeige(buildEditor({ ...job, recipe: vorschlag }, { vorschlag: true, gespeichert }));
+        editorDirty = true;
+        offen(true);
         (inhalt.querySelector(".vorschlag") || inhalt).scrollIntoView({ behavior: "smooth", block: "start" });
       });
       reviser.hidden = true;
@@ -699,9 +709,22 @@ async function openDetail(id) {
       const zeile = document.createElement("div");
       zeile.className = "row";
       const bearbeiten = knopf("Bearbeiten", "ghost wide", () => {
-        bearbeiten.disabled = true;
-        zeige(buildEditor(job));
+        if (bearbeiten.dataset.offen) {
+          if (!verwerfenOk()) return;
+          editorDirty = false;
+          basis = null;
+          zeige(buildReader(job.recipe));
+          offen(false);
+        } else {
+          zeige(buildEditor(job, { gespeichert }));
+          offen(true);
+        }
       });
+      const offen = (ja) => {
+        bearbeiten.textContent = ja ? "Schließen" : "Bearbeiten";
+        if (ja) bearbeiten.dataset.offen = "1";
+        else delete bearbeiten.dataset.offen;
+      };
       const ki = knopf("Mit KI ändern", "ghost wide", () => {
         reviser.hidden = !reviser.hidden;
         if (!reviser.hidden) reviser.querySelector("textarea").focus();
@@ -816,10 +839,11 @@ function eckdaten(job, r) {
 }
 
 /* Portionen mit − und +. Auf Wunsch rechnen die Mengen im Formular mit. */
-function buildPortions(r, rows, stepEls) {
+function buildPortions(r, holeZeilen, holeSchritte) {
   const { zahl, rest } = lesePortionen(r.portionen);
   let aktuell = zahl;
   let geaendert = false;
+  const alteEinheit = rest || (zahl === 1 ? "Portion" : "Portionen");
 
   // Immer von der Ausgangsmenge aus rechnen - sonst schaukelte sich das Runden
   // beim Hin- und Herdrücken auf.
@@ -827,24 +851,31 @@ function buildPortions(r, rows, stepEls) {
     row.basis = { menge, anzahl, bei: aktuell };
     row.zuletzt = menge;
   };
-  rows.forEach((row) => merken(row, row.menge.value, row.original.anzahl));
+  holeZeilen().forEach((row) => merken(row, row.menge.value, row.original.anzahl));
 
   const box = document.createElement("div");
   box.className = "card portions";
   box.innerHTML = `<div class="stepper"></div><label class="check"><input type="checkbox" checked>Mengen mitrechnen</label>
     <p class="muted small" role="status" hidden></p>`;
   const wert = document.createElement("output");
+  const einheit = input(alteEinheit, "Portionen");
+  einheit.setAttribute("aria-label", "Portionen, Stück oder anderes");
+  const mitte = document.createElement("div");
+  mitte.className = "amount";
+  mitte.append(wert, einheit);
   const check = box.querySelector(".check");
   const hinweis = box.querySelector("p");
   const zeigen = () => {
-    wert.textContent = aktuell === null ? "Keine Angabe" : `${String(aktuell).replace(".", ",")} ${rest || (aktuell === 1 ? "Portion" : "Portionen")}`;
+    wert.textContent = aktuell === null ? "?" : String(aktuell).replace(".", ",");
     weniger.disabled = aktuell === null || aktuell <= 1;
     check.hidden = zahl === null;
   };
 
   const setze = (neu) => {
     const mitrechnen = aktuell !== null && zahl !== null && check.firstElementChild.checked;
-    for (const row of rows) {
+    for (const row of holeZeilen()) {
+      // Neu hinzugekommene Zutat.
+      if (!row.basis) merken(row, row.menge.value, undefined);
       // Von Hand geändert: Das ist die neue Ausgangsmenge.
       if (row.menge.value !== row.zuletzt) merken(row, row.menge.value, undefined);
       if (!mitrechnen) {
@@ -864,7 +895,8 @@ function buildPortions(r, rows, stepEls) {
     }
     aktuell = neu;
     geaendert = true;
-    const nr = mitrechnen ? schritteMitMengen(stepEls.map((t) => t.value)) : [];
+    editorDirty = true;
+    const nr = mitrechnen ? schritteMitMengen(holeSchritte()) : [];
     hinweis.hidden = !nr.length;
     hinweis.textContent = `In ${nr.length === 1 ? "Schritt" : "den Schritten"} ${nr.join(", ")} stehen Mengen im Text. Bitte dort selbst anpassen.`;
     zeigen();
@@ -875,12 +907,16 @@ function buildPortions(r, rows, stepEls) {
   weniger.setAttribute("aria-label", "Weniger Portionen");
   mehr.setAttribute("aria-label", "Mehr Portionen");
   wert.setAttribute("aria-live", "polite");
-  box.querySelector(".stepper").append(weniger, wert, mehr);
+  box.querySelector(".stepper").append(weniger, mitte, mehr);
   zeigen();
   return {
     box,
     /* Unverändert bleibt der Text samt "(geschätzt)", wie er war. */
-    text: () => (geaendert ? [String(aktuell).replace(".", ","), rest].filter(Boolean).join(" ") : r.portionen ?? undefined),
+    text: () => {
+      const e = einheit.value.trim();
+      if (aktuell === null || (!geaendert && e === alteEinheit)) return r.portionen ?? undefined;
+      return [String(aktuell).replace(".", ","), /^portion(en)?$/i.test(e) ? "" : e].filter(Boolean).join(" ");
+    },
   };
 }
 
@@ -1064,9 +1100,20 @@ function buildReviser(job, getBasis, onVorschlag) {
 }
 
 /** Editierbares Rezept-Formular. Speichern schreibt Mealie (und Notion) neu. */
-function buildEditor(job, { vorschlag = false } = {}) {
+function buildEditor(job, { vorschlag = false, gespeichert = () => {} } = {}) {
   const r = job.recipe;
   const wrap = document.createElement("div");
+  wrap.className = "editor";
+  wrap.addEventListener("input", () => (editorDirty = true));
+  const xKnopf = (name, onClick) => {
+    const b = knopf("", "icon-btn", () => {
+      editorDirty = true;
+      onClick();
+    });
+    b.innerHTML = icon("x");
+    b.setAttribute("aria-label", name);
+    return b;
+  };
 
   if (vorschlag) {
     const hinweis = document.createElement("p");
@@ -1092,60 +1139,133 @@ function buildEditor(job, { vorschlag = false } = {}) {
   const tagsEl = input((r.tags || []).join(", "), "Schnell, Vegetarisch");
   wrap.append(sectionLabel("Tags (mit Komma getrennt)"), field(tagsEl));
 
+  const kuecheEl = input(r.kueche || "", "Italienisch");
+  const schwerEl = document.createElement("select");
+  for (const w of [...new Set(["", "Leicht", "Mittel", "Schwer", r.schwierigkeit || ""])]) {
+    const o = document.createElement("option");
+    o.value = w;
+    o.textContent = w || "Keine Angabe";
+    o.selected = w === (r.schwierigkeit || "");
+    schwerEl.appendChild(o);
+  }
+  const paar = document.createElement("div");
+  paar.className = "row two";
+  for (const [titel, feldEl] of [["Küche", kuecheEl], ["Schwierigkeit", schwerEl]]) {
+    const d = document.createElement("div");
+    feldEl.setAttribute("aria-label", titel);
+    d.append(sectionLabel(titel), feldEl);
+    paar.appendChild(d);
+  }
+  wrap.appendChild(paar);
+
   const portionenPlatz = document.createElement("div");
   wrap.append(sectionLabel("Portionen"), portionenPlatz);
 
   wrap.append(sectionLabel("Zutaten"));
   const ingBox = document.createElement("div");
   const groupEls = [];
-  for (const gruppe of r.zutaten || []) {
+  const alleZeilen = () => groupEls.flatMap((g) => g.rows);
+
+  const neueGruppe = (gruppe) => {
     const g = document.createElement("div");
     g.className = "ing-group";
-    const name = input(gruppe.gruppe);
+    const kopf = document.createElement("div");
+    kopf.className = "ing";
+    const name = input(gruppe.gruppe, "Name der Gruppe");
     name.style.fontWeight = "600";
-    name.style.marginBottom = "6px";
-    g.appendChild(name);
-
-    const rows = [];
-    for (const e of gruppe.eintraege) {
+    const eintrag = { name, rows: [] };
+    kopf.append(
+      name,
+      xKnopf(`Gruppe ${gruppe.gruppe || ""} löschen`, () => {
+        if (eintrag.rows.some((z) => z.zutat.value.trim()) && !confirm("Die Gruppe mit allen Zutaten darin löschen?")) return;
+        groupEls.splice(groupEls.indexOf(eintrag), 1);
+        g.remove();
+      }),
+    );
+    const zeilen = document.createElement("div");
+    const neueZeile = (e) => {
       const row = document.createElement("div");
       row.className = "ing";
       const menge = input(e.menge || "", "Menge");
-      const zutat = input(e.zutat, "Zutat");
-      row.append(menge, zutat);
-      g.appendChild(row);
+      const zutat = input(e.zutat || "", "Zutat");
       // Das Original merken: Bleibt die Zeile unverändert, geht ihre Zerlegung
-      // (Zahl, Einheit, Lebensmittel) unverändert mit. Wird sie geändert, passt
-      // die alte Zerlegung nicht mehr - dann lieber ohne als falsch.
-      rows.push({ menge, zutat, original: e, name: `${e.menge || ""} ${e.zutat}`.trim() });
-    }
+      // (Zahl, Einheit, Lebensmittel) unverändert mit.
+      const z = { menge, zutat, original: e, name: `${e.menge || ""} ${e.zutat || ""}`.trim() };
+      row.append(
+        menge,
+        zutat,
+        xKnopf(`${e.zutat || "Zutat"} löschen`, () => {
+          eintrag.rows.splice(eintrag.rows.indexOf(z), 1);
+          row.remove();
+        }),
+      );
+      zeilen.appendChild(row);
+      eintrag.rows.push(z);
+      return z;
+    };
+    gruppe.eintraege.forEach(neueZeile);
+    g.append(kopf, zeilen, knopf("+ Zutat", "add", () => neueZeile({}).menge.focus()));
     ingBox.appendChild(g);
-    groupEls.push({ name, rows });
-  }
-  wrap.appendChild(ingBox);
+    groupEls.push(eintrag);
+    return eintrag;
+  };
+  (r.zutaten || []).forEach(neueGruppe);
+  wrap.append(
+    ingBox,
+    knopf("+ Gruppe, zum Beispiel „Für die Soße“", "add", () => neueGruppe({ gruppe: "", eintraege: [{}] }).name.focus()),
+  );
 
   wrap.append(sectionLabel("Zubereitung"));
-  const stepEls = [];
-  for (const [i, schritt] of (r.schritte || []).entries()) {
+  const stepBox = document.createElement("div");
+  let steps = [];
+  const nummerieren = () =>
+    steps.forEach((s, i) => {
+      s.no.textContent = `${i + 1}.`;
+      s.hoch.disabled = i === 0;
+      stepBox.appendChild(s.row);
+    });
+  // `zutaten` wandert mit dem Schritt mit - sonst zeigte der Kochmodus nach
+  // dem Verschieben die Zutaten des Nachbarn.
+  const neuerSchritt = (text, zutaten) => {
     const row = document.createElement("div");
     row.className = "step";
     const no = document.createElement("div");
     no.className = "step-no";
-    no.textContent = `${i + 1}.`;
-    const ta = textarea(schritt);
-    row.append(no, ta);
-    wrap.appendChild(row);
-    stepEls.push(ta);
-  }
+    const ta = textarea(text, 3);
+    ta.setAttribute("aria-label", "Schritt");
+    const s = { row, no, ta, zutaten };
+    s.hoch = knopf("", "icon-btn", () => {
+      const i = steps.indexOf(s);
+      steps.splice(i, 1);
+      steps.splice(i - 1, 0, s);
+      editorDirty = true;
+      nummerieren();
+    });
+    s.hoch.innerHTML = icon("up");
+    s.hoch.setAttribute("aria-label", "Schritt nach oben");
+    const weg = xKnopf("Schritt löschen", () => {
+      steps = steps.filter((x) => x !== s);
+      row.remove();
+      nummerieren();
+    });
+    const rand = document.createElement("div");
+    rand.append(s.hoch, weg);
+    row.append(no, ta, rand);
+    steps.push(s);
+    nummerieren();
+    return s;
+  };
+  (r.schritte || []).forEach((t, i) => neuerSchritt(t, r.schritte_zutaten?.[i] || []));
+  wrap.append(stepBox, knopf("+ Schritt", "add", () => neuerSchritt("", null).ta.focus()));
 
-  const portionen = buildPortions(r, groupEls.flatMap((g) => g.rows), stepEls);
+  const portionen = buildPortions(r, alleZeilen, () => steps.map((s) => s.ta.value));
   portionenPlatz.replaceWith(portionen.box);
 
   const tippEl = textarea(r.pro_tipp || "", 3);
   wrap.append(sectionLabel("Pro-Tipp"), field(tippEl));
 
   const save = document.createElement("button");
-  save.className = "primary";
+  save.className = "primary save";
   save.textContent = vorschlag
     ? "Vorschlag speichern"
     : job.notionPageUrl || job.mealieUrl
@@ -1156,6 +1276,21 @@ function buildEditor(job, { vorschlag = false } = {}) {
   msg.hidden = true;
 
   save.addEventListener("click", async () => {
+    const zeilen = alleZeilen().filter((z) => z.zutat.value.trim());
+    const schritte = steps.filter((s) => s.ta.value.trim());
+    const fehlt = !titelEl.value.trim()
+      ? "Bitte gib einen Titel ein."
+      : !zeilen.length
+        ? "Es braucht mindestens eine Zutat."
+        : !schritte.length
+          ? "Es braucht mindestens einen Schritt."
+          : "";
+    if (fehlt) {
+      msg.hidden = false;
+      msg.className = "msg err";
+      msg.textContent = fehlt;
+      return;
+    }
     save.disabled = true;
     msg.hidden = false;
     msg.className = "msg";
@@ -1164,8 +1299,20 @@ function buildEditor(job, { vorschlag = false } = {}) {
     // Doppelte Zutaten stehen bei den Schritten mit Menge ("450 g Wasser") -
     // nach dem Umrechnen heißen sie anders.
     const umbenannt = new Map(
-      groupEls.flatMap((g) => g.rows).map((row) => [row.name, `${row.menge.value.trim()} ${row.zutat.value.trim()}`.trim()]),
+      zeilen.flatMap((row) => {
+        const zutat = row.zutat.value.trim();
+        return [
+          [row.name, `${row.menge.value.trim()} ${zutat}`.trim()],
+          [row.original.zutat, zutat],
+          [row.original.lebensmittel, row.original.zutat === zutat ? row.original.lebensmittel : zutat],
+        ].filter(([alt]) => alt);
+      }),
     );
+    // Ein neuer Schritt bekommt die Zutaten, die in seinem Text vorkommen.
+    const imText = (text) =>
+      zeilen
+        .map((z) => z.zutat.value.trim())
+        .filter((n) => text.toLowerCase().includes(n.split(/[,(]/)[0].trim().toLowerCase()));
 
     const payload = {
       // Alles, was der Editor nicht anzeigt (Schwierigkeit, Grundzutaten …),
@@ -1175,7 +1322,7 @@ function buildEditor(job, { vorschlag = false } = {}) {
       titel: titelEl.value.trim(),
       tags: tagsEl.value.split(",").map((t) => t.trim()).filter(Boolean),
       zeit_text: zeitEl.value.trim(),
-      zeit_minuten: r.zeit_minuten ?? undefined,
+      zeit_minuten: zeitEl.value.trim() === r.zeit_text ? r.zeit_minuten ?? undefined : undefined,
       zutaten: groupEls
         .map((g) => ({
           gruppe: g.name.value.trim() || "Zutaten",
@@ -1185,18 +1332,22 @@ function buildEditor(job, { vorschlag = false } = {}) {
               const menge = row.menge.value.trim();
               const zutat = row.zutat.value.trim();
               const o = row.original || {};
-              const unverändert = menge === (o.menge || "") && zutat === o.zutat;
-              return unverändert
-                ? { ...o, menge: menge || undefined, zutat }
-                : { menge: menge || undefined, zutat };
+              if (menge === (o.menge || "") && zutat === o.zutat) return { ...o, menge: menge || undefined, zutat };
+              // Nur die Menge geändert: Das Lebensmittel stimmt weiterhin.
+              const teile = zerlegeZutat(menge, zutat);
+              if (teile.lebensmittel && zutat === o.zutat && o.lebensmittel) teile.lebensmittel = o.lebensmittel;
+              return { menge: menge || undefined, zutat, ...teile };
             }),
         }))
         .filter((g) => g.eintraege.length),
-      schritte: stepEls.map((t) => t.value.trim()).filter(Boolean),
+      schritte: schritte.map((s) => s.ta.value.trim()),
       pro_tipp: tippEl.value.trim(),
       portionen: portionen.text(),
-      schritte_zutaten: r.schritte_zutaten?.map((liste) => liste.map((n) => umbenannt.get(n) ?? n)),
-      kueche: r.kueche ?? undefined,
+      schritte_zutaten: r.schritte_zutaten
+        ? schritte.map((s) => (s.zutaten ?? imText(s.ta.value)).map((n) => umbenannt.get(n) ?? n))
+        : undefined,
+      kueche: kuecheEl.value.trim() || undefined,
+      schwierigkeit: schwerEl.value || undefined,
     };
 
     try {
@@ -1206,6 +1357,9 @@ function buildEditor(job, { vorschlag = false } = {}) {
       });
       const fehler = Object.entries(res.errors || {});
       $("eckdaten").textContent = eckdaten(job, payload);
+      $("detail").querySelector("h2").textContent = payload.titel;
+      editorDirty = false;
+      gespeichert(payload);
       msg.className = fehler.length ? "msg err" : "msg ok";
       msg.textContent = fehler.length
         ? `Gespeichert, aber nicht überall: ${fehler.map(([z, g]) => `${ZIEL[z] || z}: ${g}`).join(" · ")}`
@@ -1250,6 +1404,7 @@ function field(el) {
 }
 
 function closeDetail() {
+  editorDirty = false;
   releaseObjektUrls();
   // Eine per Link geöffnete Küchen-Ansicht (#einkauf) soll beim Neuladen
   // nicht wieder aufgehen.
@@ -1259,9 +1414,9 @@ function closeDetail() {
   openJobId = null;
 }
 
-$("closeDetail").addEventListener("click", closeDetail);
+$("closeDetail").addEventListener("click", () => verwerfenOk() && closeDetail());
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !$("overlay").hidden) closeDetail();
+  if (e.key === "Escape" && !$("overlay").hidden && verwerfenOk()) closeDetail();
 });
 
 /* ── Einstellungen ────────────────────────────────────────────────────────── */
@@ -1379,6 +1534,7 @@ function buildPreferences(gespeichert) {
 }
 
 async function openSettings() {
+  editorDirty = false;
   releaseObjektUrls();
   openJobId = null;
   $("notionLink").hidden = true;

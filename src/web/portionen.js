@@ -54,3 +54,24 @@ function schritteMitMengen(schritte) {
   const muster = /\d\s*(g|kg|ml|l|el|tl|dosen?|stück|prisen?)\b|[½¼¾⅓⅔⅛]/i;
   return schritte.flatMap((s, i) => (muster.test(s) ? [i + 1] : []));
 }
+
+/**
+ * Eine von Hand eingegebene Zutat für Mealie zerlegen: "2 EL" + "Olivenöl, mild".
+ * Geht die Menge nicht glatt auf ("1 Dose (400 g)", "etwas"), bleibt die Zutat
+ * Freitext - so geht in Mealie nichts von der Angabe verloren.
+ */
+function zerlegeZutat(menge, zutat) {
+  const lebensmittel = zutat.split(/[,(]/)[0].trim();
+  if (!menge) return { lebensmittel };
+  const m = /^(?:ca\.?\s*)?(\d+\s+\d+\/\d+|\d+\/\d+|\d*\s?[½¼¾⅓⅔⅛]|\d+(?:[.,]\d+)?)(?:\s*(?:[-–—]|bis)\s*\d+(?:[.,]\d+)?)?\s*(\p{L}+\.?)?$/iu.exec(menge);
+  if (!m) return {};
+  const [, zahl, einheit] = m;
+  const bruch = /[½¼¾⅓⅔⅛]/.exec(zahl);
+  const teile = /^(?:(\d+)\s+)?(\d+)\/(\d+)$/.exec(zahl);
+  const anzahl = bruch
+    ? Number(zahl.replace(bruch[0], "").trim() || 0) + BRUECHE[bruch[0]]
+    : teile
+      ? Number(teile[1] || 0) + teile[2] / teile[3]
+      : Number(zahl.replace(",", "."));
+  return anzahl > 0 ? { anzahl, ...(einheit ? { einheit } : {}), lebensmittel } : {};
+}

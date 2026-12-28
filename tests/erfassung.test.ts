@@ -371,6 +371,22 @@ describe.skipIf(!poppler)("PDF", () => {
   });
 });
 
+describe("Von Hand ändern", () => {
+  it("nimmt gelöschte Tags auch aus Mealie, eigene dort bleiben", async () => {
+    ki.antwort = antwort({ tags: ["Schnell", "Backen"], kueche: "Spanisch" });
+    const job = await diktat();
+    const r = mealieDb.get(job.mealieSlug!)! as unknown as { tags: { id: string; name: string }[]; recipeCategory: { name: string }[] };
+    r.tags.push({ id: "eigen", name: "Lieblingsessen" });
+    await app.inject({
+      method: "PUT", url: `/api/jobs/${job.id}/recipe`, headers: auth,
+      payload: { ...job.recipe, tags: ["Schnell"], kueche: "Italienisch" },
+    });
+    const neu = mealieDb.get(job.mealieSlug!)! as unknown as typeof r;
+    expect(neu.tags.map((t) => t.name).sort()).toEqual(["Lieblingsessen", "Schnell"]);
+    expect(neu.recipeCategory.map((c) => c.name)).toEqual(["Italienisch"]);
+  });
+});
+
 describe("Eigenes Titelbild", () => {
   it("landet in Mealie", async () => {
     const job = await diktat();
