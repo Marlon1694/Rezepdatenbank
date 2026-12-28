@@ -19,6 +19,8 @@ export interface MealieUpsertInput {
   existingSlug?: string;
   coverImage?: GeneratedImage;
   aiNotice?: string;
+  /** Im Formular herausgenommen - sollen auch in Mealie verschwinden. */
+  entfernt?: { tags: string[]; kueche?: string };
   /**
    * Ohne Quell-URL (Fotos, von Hand angelegte Notion-Seiten) ueber den exakten
    * Namen nach einem vorhandenen Rezept suchen. Nur fuer die Uebernahme des
@@ -227,9 +229,11 @@ export async function upsertMealieRecipe(input: MealieUpsertInput): Promise<Meal
   if (!existing && cfg.newRecipeStatus) tagNamen.push(cfg.newRecipeStatus);
 
   const neueTags = await ensureOrganizers("tags", tagNamen);
+  const weg = new Set((input.entfernt?.tags ?? []).map(norm));
+  const kuecheWeg = input.entfernt?.kueche ? norm(input.entfernt.kueche) : undefined;
   // Tags, die du in Mealie selbst vergeben hast, bleiben erhalten.
   const tags = [
-    ...new Map([...(existing?.tags ?? []), ...neueTags].map((t) => [t.id, t])).values(),
+    ...new Map([...(existing?.tags ?? []).filter((t) => !weg.has(norm(t.name))), ...neueTags].map((t) => [t.id, t])).values(),
   ];
 
   const neueKategorien = recipe.kueche
@@ -239,7 +243,10 @@ export async function upsertMealieRecipe(input: MealieUpsertInput): Promise<Meal
   // bleiben. Die Kueche aus der App kommt nur dazu.
   const categories = [
     ...new Map(
-      [...(existing?.recipeCategory ?? []), ...neueKategorien].map((c) => [c.id, c]),
+      [
+        ...(existing?.recipeCategory ?? []).filter((c) => norm(c.name) !== kuecheWeg),
+        ...neueKategorien,
+      ].map((c) => [c.id, c]),
     ).values(),
   ];
 

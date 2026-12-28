@@ -41,9 +41,18 @@ export async function republish(
   // nicht hat, bekommt das Bild von der urspruenglichen Quelle.
   const fehlt = missingTargets(job).some((t) => ziele.includes(t));
 
+  // Was seit dem letzten Stand herausgenommen wurde. Was du in Mealie selbst
+  // vergeben hast, kennt die App nicht - das bleibt.
+  const vorher = job.recipe;
+  const entfernt = {
+    tags: (vorher?.tags ?? []).filter((t) => !recipe.tags.includes(t)),
+    kueche: vorher?.kueche && vorher.kueche !== recipe.kueche ? vorher.kueche : undefined,
+  };
+
   const publish = await publishRecipe({
     recipe,
     only,
+    entfernt,
     sourceUrl: job.url,
     existingPageId: job.notionPageId ?? undefined,
     existingMealieSlug: job.mealieSlug ?? undefined,

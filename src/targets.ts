@@ -34,6 +34,7 @@ export function activeTargets(): Target[] {
 export interface PublishInput extends UpsertInput {
   existingMealieSlug?: string;
   aiNotice?: string;
+  entfernt?: { tags: string[]; kueche?: string };
   /** Nur diese Ziele beschreiben - fuer den zweiten Anlauf nach einem Teilfehler. */
   only?: Target[];
 }
@@ -88,6 +89,7 @@ export async function publishRecipe(input: PublishInput): Promise<PublishResult>
         existingSlug: input.existingMealieSlug,
         coverImage: coverImage ?? undefined,
         aiNotice: input.aiNotice,
+        entfernt: input.entfernt,
       });
     } catch (err) {
       result.errors.mealie = err instanceof Error ? err.message : String(err);

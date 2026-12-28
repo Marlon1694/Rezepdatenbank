@@ -181,8 +181,8 @@ details.more p { margin: 0 0 4px; color: var(--muted); font-size: 14px; }
 .ing-group { margin-bottom: 14px; }
 .ing { display: flex; gap: 8px; margin-bottom: 6px; }
 .ing input { min-width: 0; }
-.ing input:first-child { flex: 0 0 34%; }
-.ing input:last-child { flex: 1; }
+.ing input { flex: 1; }
+.ing input:not(:nth-last-child(2)) { flex: 0 0 30%; }
 .step { display: flex; gap: 8px; margin-bottom: 8px; align-items: flex-start; }
 .step-no { flex: 0 0 24px; padding-top: 12px; color: var(--muted); font-size: 14px; font-weight: 700; text-align: right; }
 .step textarea { flex: 1; min-width: 0; }
@@ -207,10 +207,22 @@ details.transcript pre {
 .thumb-del { position: absolute; top: -14px; right: -14px; width: 44px; min-height: 44px; padding: 0; background: none; }
 .thumb-del svg { width: 24px; height: 24px; padding: 5px; border-radius: 50%; background: var(--ink); color: var(--bg); stroke-width: 3; }
 
+.editor .ing { gap: 6px; }
+.editor .ing .icon-btn { width: 36px; min-height: 48px; margin-right: -8px; flex: none; }
+.editor .icon-btn svg { width: 18px; }
+.editor .step > div:last-child { display: grid; flex: none; margin-right: -8px; }
+.editor .step .icon-btn { width: 36px; }
+.add { min-height: 44px; background: none; border: 1px dashed var(--line); color: var(--accent); font-size: 15px; }
+.two > div { flex: 1; }
+.two select { height: 49px; }
+/* Bleibt beim Blättern in Reichweite. */
+button.save { position: sticky; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 1; }
 .portions { margin: 0; }
 .stepper { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .stepper button { width: 52px; font-size: 24px; padding: 0; flex: none; }
-.stepper output { font-weight: 700; font-size: 18px; text-align: center; }
+.amount { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.stepper output { font-weight: 700; font-size: 22px; }
+.amount input[type=text] { width: 116px; padding: 10px; }
 .portions .check { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 8px 0 0; font-size: 16px; color: var(--ink); }
 .portions .check input { appearance: none; -webkit-appearance: none; width: 24px; height: 24px; margin: 0; border: 2px solid var(--muted); border-radius: 8px; flex: none; display: grid; place-items: center; }
 .portions .check input:checked { background: var(--accent); border-color: var(--accent); }
