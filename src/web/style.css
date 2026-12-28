@@ -207,6 +207,16 @@ details.transcript pre {
 .thumb-del { position: absolute; top: -14px; right: -14px; width: 44px; min-height: 44px; padding: 0; background: none; }
 .thumb-del svg { width: 24px; height: 24px; padding: 5px; border-radius: 50%; background: var(--ink); color: var(--bg); stroke-width: 3; }
 
+.portions { margin: 0; }
+.stepper { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.stepper button { width: 52px; font-size: 24px; padding: 0; flex: none; }
+.stepper output { font-weight: 700; font-size: 18px; text-align: center; }
+.portions .check { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 8px 0 0; font-size: 16px; color: var(--ink); }
+.portions .check input { appearance: none; -webkit-appearance: none; width: 24px; height: 24px; margin: 0; border: 2px solid var(--muted); border-radius: 8px; flex: none; display: grid; place-items: center; }
+.portions .check input:checked { background: var(--accent); border-color: var(--accent); }
+.portions .check input:checked::after { content: ""; width: 6px; height: 11px; border: solid var(--card); border-width: 0 2.5px 2.5px 0; transform: translateY(-1px) rotate(45deg); }
+.portions p { margin: 6px 0 0; }
+
 /* ── Vorlieben ─────────────────────────────────────────────────────────────── */
 .pref { display: flex; align-items: center; background: var(--field); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 8px; }
 .pref:focus-within { border-color: var(--accent); }

@@ -8,6 +8,8 @@ const icon = (name) => `<svg class="i" aria-hidden="true"><use href="#i-${name}"
 let token = "";
 let pollTimer = null;
 let openJobId = null;
+/* Lief das geöffnete Rezept noch, als es geöffnet wurde? */
+let openJobPending = false;
 
 try {
   token = localStorage.getItem(TOKEN_KEY) || "";
@@ -531,7 +533,9 @@ async function refresh() {
     const busy = jobs.some((j) => j.status === "queued" || j.status === "running");
     schedulePoll(busy ? 3000 : 20000);
 
-    if (openJobId && busy) {
+    // Nur neu öffnen, wenn genau dieses Rezept gerade fertig wurde. Sonst gingen
+    // beim Bearbeiten Eingaben verloren, sobald nebenher ein anderes läuft.
+    if (openJobId && openJobPending) {
       const current = jobs.find((j) => j.id === openJobId);
       if (current && current.status !== "running" && current.status !== "queued") {
         openDetail(openJobId);
@@ -621,12 +625,10 @@ async function openDetail(id) {
   const head = document.createElement("div");
   const r = job.recipe;
   const laeuft = job.status === "queued" || job.status === "running";
-  const eckdaten = r
-    ? [r.zeit_text, r.portionen?.replace(/^(\d+)(?=$| \()/, "$1 Portionen")]
-    : [];
+  openJobPending = laeuft;
   head.innerHTML = `
     <h2>${escapeHtml(r?.titel || job.title || (laeuft ? "Neues Rezept" : "Ohne Titel"))}</h2>
-    <p class="meta">${escapeHtml([...eckdaten, quelle(job)].filter(Boolean).join(" · "))}</p>
+    <p class="meta" id="eckdaten">${escapeHtml(eckdaten(job, r))}</p>
     ${job.url ? `<p class="meta small"><a href="${escapeHtml(job.url)}" target="_blank" rel="noopener">Zur Quelle</a></p>` : ""}
     ${job.error ? `<p class="error">${escapeHtml(job.error)}</p>` : ""}
     ${job.status === "failed" && job.step?.startsWith("Neuer Versuch") ? `<p class="muted">${escapeHtml(job.step)}</p>` : ""}
@@ -806,6 +808,80 @@ async function openDetail(id) {
   if ($("overlay").hidden) $("overlay").scrollTop = 0;
   $("overlay").hidden = false;
   document.body.style.overflow = "hidden";
+}
+
+function eckdaten(job, r) {
+  const portionen = r?.portionen?.replace(/^(\d+)(?=$| \()/, "$1 Portionen");
+  return [r?.zeit_text, portionen, quelle(job)].filter(Boolean).join(" · ");
+}
+
+/* Portionen mit − und +. Auf Wunsch rechnen die Mengen im Formular mit. */
+function buildPortions(r, rows, stepEls) {
+  const { zahl, rest } = lesePortionen(r.portionen);
+  let aktuell = zahl;
+  let geaendert = false;
+
+  // Immer von der Ausgangsmenge aus rechnen - sonst schaukelte sich das Runden
+  // beim Hin- und Herdrücken auf.
+  const merken = (row, menge, anzahl) => {
+    row.basis = { menge, anzahl, bei: aktuell };
+    row.zuletzt = menge;
+  };
+  rows.forEach((row) => merken(row, row.menge.value, row.original.anzahl));
+
+  const box = document.createElement("div");
+  box.className = "card portions";
+  box.innerHTML = `<div class="stepper"></div><label class="check"><input type="checkbox" checked>Mengen mitrechnen</label>
+    <p class="muted small" role="status" hidden></p>`;
+  const wert = document.createElement("output");
+  const check = box.querySelector(".check");
+  const hinweis = box.querySelector("p");
+  const zeigen = () => {
+    wert.textContent = aktuell === null ? "Keine Angabe" : `${String(aktuell).replace(".", ",")} ${rest || (aktuell === 1 ? "Portion" : "Portionen")}`;
+    weniger.disabled = aktuell === null || aktuell <= 1;
+    check.hidden = zahl === null;
+  };
+
+  const setze = (neu) => {
+    const mitrechnen = aktuell !== null && zahl !== null && check.firstElementChild.checked;
+    for (const row of rows) {
+      // Von Hand geändert: Das ist die neue Ausgangsmenge.
+      if (row.menge.value !== row.zuletzt) merken(row, row.menge.value, undefined);
+      if (!mitrechnen) {
+        aktuell = neu;
+        merken(row, row.menge.value, row.original.anzahl);
+        continue;
+      }
+      const f = neu / row.basis.bei;
+      const alt = row.menge.value;
+      const menge = skaliereMenge(row.basis.menge, f);
+      const anzahl = row.basis.anzahl ? rundeMenge(row.basis.anzahl * f, row.original.einheit || "") : row.basis.anzahl;
+      const passt = alt === (row.original.menge || "");
+      row.menge.value = menge;
+      row.zuletzt = menge;
+      // Die Zerlegung geht mit, solange sie zur Menge gehört.
+      if (passt) row.original = { ...row.original, menge, anzahl };
+    }
+    aktuell = neu;
+    geaendert = true;
+    const nr = mitrechnen ? schritteMitMengen(stepEls.map((t) => t.value)) : [];
+    hinweis.hidden = !nr.length;
+    hinweis.textContent = `In ${nr.length === 1 ? "Schritt" : "den Schritten"} ${nr.join(", ")} stehen Mengen im Text. Bitte dort selbst anpassen.`;
+    zeigen();
+  };
+
+  const weniger = knopf("−", "", () => setze(Math.max(1, Math.ceil(aktuell) - 1)));
+  const mehr = knopf("+", "", () => setze(aktuell === null ? 4 : Math.floor(aktuell) + 1));
+  weniger.setAttribute("aria-label", "Weniger Portionen");
+  mehr.setAttribute("aria-label", "Mehr Portionen");
+  wert.setAttribute("aria-live", "polite");
+  box.querySelector(".stepper").append(weniger, wert, mehr);
+  zeigen();
+  return {
+    box,
+    /* Unverändert bleibt der Text samt "(geschätzt)", wie er war. */
+    text: () => (geaendert ? [String(aktuell).replace(".", ","), rest].filter(Boolean).join(" ") : r.portionen ?? undefined),
+  };
 }
 
 function knopf(text, klasse, onClick) {
@@ -1016,6 +1092,9 @@ function buildEditor(job, { vorschlag = false } = {}) {
   const tagsEl = input((r.tags || []).join(", "), "Schnell, Vegetarisch");
   wrap.append(sectionLabel("Tags (mit Komma getrennt)"), field(tagsEl));
 
+  const portionenPlatz = document.createElement("div");
+  wrap.append(sectionLabel("Portionen"), portionenPlatz);
+
   wrap.append(sectionLabel("Zutaten"));
   const ingBox = document.createElement("div");
   const groupEls = [];
@@ -1038,7 +1117,7 @@ function buildEditor(job, { vorschlag = false } = {}) {
       // Das Original merken: Bleibt die Zeile unverändert, geht ihre Zerlegung
       // (Zahl, Einheit, Lebensmittel) unverändert mit. Wird sie geändert, passt
       // die alte Zerlegung nicht mehr - dann lieber ohne als falsch.
-      rows.push({ menge, zutat, original: e });
+      rows.push({ menge, zutat, original: e, name: `${e.menge || ""} ${e.zutat}`.trim() });
     }
     ingBox.appendChild(g);
     groupEls.push({ name, rows });
@@ -1059,6 +1138,9 @@ function buildEditor(job, { vorschlag = false } = {}) {
     stepEls.push(ta);
   }
 
+  const portionen = buildPortions(r, groupEls.flatMap((g) => g.rows), stepEls);
+  portionenPlatz.replaceWith(portionen.box);
+
   const tippEl = textarea(r.pro_tipp || "", 3);
   wrap.append(sectionLabel("Pro-Tipp"), field(tippEl));
 
@@ -1078,6 +1160,12 @@ function buildEditor(job, { vorschlag = false } = {}) {
     msg.hidden = false;
     msg.className = "msg";
     msg.textContent = "Wird gespeichert …";
+
+    // Doppelte Zutaten stehen bei den Schritten mit Menge ("450 g Wasser") -
+    // nach dem Umrechnen heißen sie anders.
+    const umbenannt = new Map(
+      groupEls.flatMap((g) => g.rows).map((row) => [row.name, `${row.menge.value.trim()} ${row.zutat.value.trim()}`.trim()]),
+    );
 
     const payload = {
       // Alles, was der Editor nicht anzeigt (Schwierigkeit, Grundzutaten …),
@@ -1106,7 +1194,8 @@ function buildEditor(job, { vorschlag = false } = {}) {
         .filter((g) => g.eintraege.length),
       schritte: stepEls.map((t) => t.value.trim()).filter(Boolean),
       pro_tipp: tippEl.value.trim(),
-      portionen: r.portionen ?? undefined,
+      portionen: portionen.text(),
+      schritte_zutaten: r.schritte_zutaten?.map((liste) => liste.map((n) => umbenannt.get(n) ?? n)),
       kueche: r.kueche ?? undefined,
     };
 
@@ -1116,6 +1205,7 @@ function buildEditor(job, { vorschlag = false } = {}) {
         body: JSON.stringify(payload),
       });
       const fehler = Object.entries(res.errors || {});
+      $("eckdaten").textContent = eckdaten(job, payload);
       msg.className = fehler.length ? "msg err" : "msg ok";
       msg.textContent = fehler.length
         ? `Gespeichert, aber nicht überall: ${fehler.map(([z, g]) => `${ZIEL[z] || z}: ${g}`).join(" · ")}`
